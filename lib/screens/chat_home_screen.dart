@@ -572,9 +572,8 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
                                 );
                               }
                               return _StreamingAssistantBubble(
-                                content: chat.streamingContent,
                                 statusText: chat.streamingStatus,
-                                operations: chat.streamingOperations,
+                                timeline: chat.streamingTimeline,
                               );
                             },
                           ),
@@ -855,78 +854,82 @@ class _MessageBubbleState extends State<_MessageBubble> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (msg.operations.isNotEmpty)
-              OperationTimeline(operations: msg.operations)
-            else if (msg.reasoning.isNotEmpty) ...[
-              InkWell(
-                borderRadius: BorderRadius.circular(8),
-                onTap: () => setState(() => _showReasoning = !_showReasoning),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.psychology_outlined,
-                          size: 16, color: AppTheme.accentViolet),
-                      const SizedBox(width: 6),
-                      Text(
-                        _showReasoning ? '收起思考过程' : '查看思考过程',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: AppTheme.accentViolet,
-                          fontWeight: FontWeight.w500,
+            if (msg.timeline.isNotEmpty)
+              ConversationTimelineView(segments: msg.timeline)
+            else ...[
+              if (msg.operations.isNotEmpty)
+                OperationTimeline(operations: msg.operations)
+              else if (msg.reasoning.isNotEmpty) ...[
+                InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () => setState(() => _showReasoning = !_showReasoning),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.psychology_outlined,
+                            size: 16, color: AppTheme.accentViolet),
+                        const SizedBox(width: 6),
+                        Text(
+                          _showReasoning ? '收起思考过程' : '查看思考过程',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: AppTheme.accentViolet,
+                            fontWeight: FontWeight.w500,
+                          ),
                         ),
-                      ),
-                      Icon(
-                        _showReasoning
-                            ? Icons.expand_less_rounded
-                            : Icons.expand_more_rounded,
-                        size: 16,
-                        color: AppTheme.accentViolet,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              if (_showReasoning)
-                Container(
-                  width: double.infinity,
-                  margin: const EdgeInsets.only(top: 4, bottom: 10),
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.35),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: SelectableText(
-                    msg.reasoning,
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      height: 1.4,
-                      color: Colors.white.withValues(alpha: 0.7),
+                        Icon(
+                          _showReasoning
+                              ? Icons.expand_less_rounded
+                              : Icons.expand_more_rounded,
+                          size: 16,
+                          color: AppTheme.accentViolet,
+                        ),
+                      ],
                     ),
                   ),
                 ),
-            ],
-            MarkdownBody(
-              data: msg.visibleText.isEmpty ? '*(空回复)*' : msg.visibleText,
-              selectable: true,
-              styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context))
-                  .copyWith(
-                p: const TextStyle(fontSize: 14.5, height: 1.5),
-                code: const TextStyle(
-                  fontFamily: 'monospace',
-                  fontSize: 12.5,
-                  backgroundColor: Color(0xFF0A0E17),
-                ),
-                codeblockDecoration: BoxDecoration(
-                  color: const Color(0xFF0A0E17),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(
-                    color: Colors.white.withValues(alpha: 0.08),
+                if (_showReasoning)
+                  Container(
+                    width: double.infinity,
+                    margin: const EdgeInsets.only(top: 4, bottom: 10),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.35),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: SelectableText(
+                      msg.reasoning,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        height: 1.4,
+                        color: Colors.white.withValues(alpha: 0.7),
+                      ),
+                    ),
+                  ),
+              ],
+              MarkdownBody(
+                data: msg.visibleText.isEmpty ? '*(空回复)*' : msg.visibleText,
+                selectable: true,
+                styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context))
+                    .copyWith(
+                  p: const TextStyle(fontSize: 14.5, height: 1.5),
+                  code: const TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 12.5,
+                    backgroundColor: Color(0xFF0A0E17),
+                  ),
+                  codeblockDecoration: BoxDecoration(
+                    color: const Color(0xFF0A0E17),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.08),
+                    ),
                   ),
                 ),
               ),
-            ),
+            ],
             const SizedBox(height: 6),
             Row(
               mainAxisAlignment: MainAxisAlignment.end,
@@ -975,14 +978,12 @@ class _MessageBubbleState extends State<_MessageBubble> {
 }
 
 class _StreamingAssistantBubble extends StatelessWidget {
-  final String content;
   final String statusText;
-  final List<OperationRecordItem> operations;
+  final List<TimelineSegment> timeline;
 
   const _StreamingAssistantBubble({
-    required this.content,
     required this.statusText,
-    required this.operations,
+    required this.timeline,
   });
 
   @override
@@ -1020,19 +1021,9 @@ class _StreamingAssistantBubble extends StatelessWidget {
               ),
             ],
           ),
-          if (operations.isNotEmpty) ...[
+          if (timeline.isNotEmpty) ...[
             const SizedBox(height: 10),
-            OperationTimeline(operations: operations, live: true),
-          ],
-          if (content.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            MarkdownBody(
-              data: '$content▍',
-              styleSheet:
-                  MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
-                p: const TextStyle(fontSize: 14.5, height: 1.5),
-              ),
-            ),
+            ConversationTimelineView(segments: timeline, live: true),
           ],
         ],
       ),

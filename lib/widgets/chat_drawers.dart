@@ -726,6 +726,36 @@ class _RightSessionInfoDrawerState extends State<RightSessionInfoDrawer> {
                             ),
                             const SizedBox(height: 10),
                           ],
+                          if (chat.devices.isNotEmpty) ...[
+                            DropdownButtonFormField<String>(
+                              initialValue: chat.devices.any(
+                                      (d) => d.id == chat.effectiveDeviceId)
+                                  ? chat.effectiveDeviceId
+                                  : null,
+                              decoration: const InputDecoration(
+                                labelText: '执行设备 (Connector)',
+                                isDense: true,
+                              ),
+                              items: chat.devices
+                                  .map((d) => DropdownMenuItem(
+                                        value: d.id,
+                                        child: Text(
+                                          '${d.name} (${d.online ? "在线" : "离线"})',
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ))
+                                  .toList(),
+                              onChanged: (deviceId) {
+                                if (deviceId != null) {
+                                  chat.updateActiveSessionSettings(
+                                    session.copyWith(
+                                        connectorDeviceId: deviceId),
+                                  );
+                                }
+                              },
+                            ),
+                            const SizedBox(height: 10),
+                          ],
                           DropdownButtonFormField<String>(
                             initialValue:
                                 ['agent', 'chat'].contains(session.runMode)

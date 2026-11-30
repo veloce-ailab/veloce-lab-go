@@ -444,6 +444,45 @@ class PendingApprovalTask {
   }
 }
 
+class TimelineSegment {
+  final String id;
+  final String kind; // 'text' | 'operation'
+  final int round;
+  final String text;
+  final OperationRecordItem? operation;
+
+  const TimelineSegment.text({
+    required this.id,
+    this.round = 1,
+    required this.text,
+  })  : kind = 'text',
+        operation = null;
+
+  const TimelineSegment.operation({
+    required this.id,
+    this.round = 1,
+    required OperationRecordItem op,
+  })  : kind = 'operation',
+        text = '',
+        operation = op;
+
+  bool get isText => kind == 'text';
+  bool get isOperation => kind == 'operation' && operation != null;
+
+  TimelineSegment copyWithText(String nextText) => TimelineSegment.text(
+        id: id,
+        round: round,
+        text: nextText,
+      );
+
+  TimelineSegment copyWithOperation(OperationRecordItem nextOp) =>
+      TimelineSegment.operation(
+        id: id,
+        round: round,
+        op: nextOp,
+      );
+}
+
 class ChatMessageItem {
   final String id;
   final String role; // 'user' | 'assistant' | 'system' | 'tool'
@@ -452,6 +491,7 @@ class ChatMessageItem {
   final String reasoning;
   final List<String> toolSummaries;
   final List<OperationRecordItem> operations;
+  final List<TimelineSegment> timeline;
   final String createdAt;
 
   const ChatMessageItem({
@@ -462,6 +502,7 @@ class ChatMessageItem {
     this.reasoning = '',
     this.toolSummaries = const [],
     this.operations = const [],
+    this.timeline = const [],
     this.createdAt = '',
   });
 
@@ -474,13 +515,25 @@ class ChatMessageItem {
     String reasoning = '';
     final tools = <String>[];
     final ops = <OperationRecordItem>[];
+    final segments = <TimelineSegment>[];
 
-    void upsertOp(OperationRecordItem item) {
+    void upsertOp(OperationRecordItem item, {int round = 1}) {
       final idx = ops.indexWhere((e) => e.id == item.id);
+      OperationRecordItem merged = item;
       if (idx < 0) {
         ops.add(item);
       } else {
-        ops[idx] = ops[idx].mergeWith(item);
+        merged = ops[idx].mergeWith(item);
+        ops[idx] = merged;
+      }
+      final segIdx =
+          segments.indexWhere((s) => s.isOperation && s.operation!.id == item.id);
+      if (segIdx < 0) {
+        segments.add(
+          TimelineSegment.operation(id: item.id, round: round, op: merged),
+        );
+      } else {
+        segments[segIdx] = segments[segIdx].copyWithOperation(merged);
       }
     }
 
@@ -496,20 +549,37 @@ class ChatMessageItem {
     }
 
     if (recordsList != null) {
+      var textSeq = 0;
       for (final rec in recordsList) {
         if (rec is! Map) continue;
         final map = Map<String, dynamic>.from(rec);
         final kind = (map['kind'] ?? '').toString();
-        if (kind == 'operation' && map['operation'] is Map) {
+        final round = (map['round'] as num?)?.toInt() ?? 1;
+        if (kind == 'text') {
+          final textContent = (map['content'] ?? '').toString();
+          if (textContent.trim().isNotEmpty) {
+            final segId = (map['id'] ?? 'text_${textSeq++}').toString();
+            if (segments.isNotEmpty &&
+                segments.last.isText &&
+                segments.last.round == round) {
+              segments[segments.length - 1] = segments.last
+                  .copyWithText('${segments.last.text}\n$textContent');
+            } else {
+              segments.add(
+                TimelineSegment.text(id: segId, round: round, text: textContent),
+              );
+            }
+          }
+        } else if (kind == 'operation' && map['operation'] is Map) {
           final op = OperationRecordItem.fromOperationJson(
             Map<String, dynamic>.from(map['operation'] as Map),
           );
-          upsertOp(op);
+          upsertOp(op, round: round);
         } else if (kind == 'tool_call' && map['tool_call'] is Map) {
           final op = OperationRecordItem.fromToolCallJson(
             Map<String, dynamic>.from(map['tool_call'] as Map),
           );
-          upsertOp(op);
+          upsertOp(op, round: round);
           if (op.toolName.isNotEmpty) tools.add(op.toolName);
         } else {
           final type = (map['type'] ?? '').toString();
@@ -520,7 +590,7 @@ class ChatMessageItem {
             }
           } else if (type == 'tool_call' || type.startsWith('tool')) {
             final op = OperationRecordItem.fromToolCallJson(map);
-            upsertOp(op);
+            upsertOp(op, round: round);
             if (op.toolName.isNotEmpty) tools.add(op.toolName);
           }
         }
@@ -551,14 +621,27 @@ class ChatMessageItem {
       reasoning = json['reasoning'] as String;
     }
     if (reasoning.isNotEmpty && !ops.any((o) => o.isReasoning)) {
-      ops.insert(
-        0,
-        OperationRecordItem(
-          id: 'reasoning_${json['id'] ?? 'msg'}',
-          type: 'reasoning',
-          status: 'completed',
-          title: '思考过程',
-          outputText: reasoning,
+      final rOp = OperationRecordItem(
+        id: 'reasoning_${json['id'] ?? 'msg'}',
+        type: 'reasoning',
+        status: 'completed',
+        title: '思考过程',
+        outputText: reasoning,
+      );
+      ops.insert(0, rOp);
+      segments.insert(0, TimelineSegment.operation(id: rOp.id, op: rOp));
+    }
+
+    final contentStr = (json['content'] ?? '').toString();
+    final displayStr = json['display_content'] as String?;
+    final visible = (displayStr != null && displayStr.trim().isNotEmpty)
+        ? displayStr
+        : contentStr;
+    if (!segments.any((s) => s.isText) && visible.trim().isNotEmpty) {
+      segments.add(
+        TimelineSegment.text(
+          id: 'text_final_${json['id'] ?? 'msg'}',
+          text: visible,
         ),
       );
     }
@@ -566,11 +649,12 @@ class ChatMessageItem {
     return ChatMessageItem(
       id: (json['id'] ?? DateTime.now().microsecondsSinceEpoch).toString(),
       role: (json['role'] ?? 'assistant').toString(),
-      content: (json['content'] ?? '').toString(),
-      displayContent: json['display_content'] as String?,
+      content: contentStr,
+      displayContent: displayStr,
       reasoning: reasoning,
       toolSummaries: tools,
       operations: ops,
+      timeline: segments,
       createdAt: (json['created_at'] ?? '').toString(),
     );
   }
@@ -596,11 +680,41 @@ class NamedResourceItem {
   }
 }
 
+class ConnectorDeviceItem {
+  final String id;
+  final String name;
+  final String kind;
+  final String status;
+  final bool online;
+
+  const ConnectorDeviceItem({
+    required this.id,
+    required this.name,
+    this.kind = '',
+    this.status = 'offline',
+    this.online = false,
+  });
+
+  factory ConnectorDeviceItem.fromJson(Map<String, dynamic> json) {
+    final status = (json['status'] ?? 'offline').toString();
+    return ConnectorDeviceItem(
+      id: (json['id'] ?? '').toString(),
+      name: (json['name'] ?? json['hostname'] ?? json['kind'] ?? 'Device')
+          .toString(),
+      kind: (json['kind'] ?? '').toString(),
+      status: status,
+      online: json['online'] == true || status == 'online',
+    );
+  }
+}
+
 class ChatSessionItem {
   final String id;
   final String title;
   final String workspaceId;
   final String workspacePath;
+  final String connectorDeviceId;
+  final String latestRunId;
   final String modelName;
   final int? userChannelId;
   final String runMode;
@@ -624,6 +738,8 @@ class ChatSessionItem {
     required this.title,
     this.workspaceId = '',
     this.workspacePath = '/root/workspace',
+    this.connectorDeviceId = '',
+    this.latestRunId = '',
     this.modelName = '',
     this.userChannelId,
     this.runMode = 'agent',
@@ -647,6 +763,8 @@ class ChatSessionItem {
     String? title,
     String? workspaceId,
     String? workspacePath,
+    String? connectorDeviceId,
+    String? latestRunId,
     String? modelName,
     int? userChannelId,
     String? runMode,
@@ -669,6 +787,8 @@ class ChatSessionItem {
       title: title ?? this.title,
       workspaceId: workspaceId ?? this.workspaceId,
       workspacePath: workspacePath ?? this.workspacePath,
+      connectorDeviceId: connectorDeviceId ?? this.connectorDeviceId,
+      latestRunId: latestRunId ?? this.latestRunId,
       modelName: modelName ?? this.modelName,
       userChannelId: userChannelId ?? this.userChannelId,
       runMode: runMode ?? this.runMode,
@@ -721,6 +841,14 @@ class ChatSessionItem {
         json['connector_auto_approve'] == 1;
     final rawApprovalMode = (json['connector_approval_mode'] ?? '').toString();
 
+    String runId = (json['active_run_id'] ?? json['latest_run_id'] ?? '').toString();
+    if (runId.isEmpty && json['active_run'] is Map) {
+      runId = ((json['active_run'] as Map)['id'] ?? '').toString();
+    }
+    if (runId.isEmpty && json['latest_run'] is Map) {
+      runId = ((json['latest_run'] as Map)['id'] ?? '').toString();
+    }
+
     return ChatSessionItem(
       id: (json['id'] ?? '').toString(),
       title: ((json['title'] ?? '').toString().trim().isEmpty)
@@ -728,6 +856,8 @@ class ChatSessionItem {
           : (json['title'] ?? '').toString().trim(),
       workspaceId: (json['workspace_id'] ?? '').toString(),
       workspacePath: (json['connector_workspace_path'] ?? '').toString(),
+      connectorDeviceId: (json['connector_device_id'] ?? '').toString(),
+      latestRunId: runId,
       modelName: (json['model_name'] ?? '').toString(),
       userChannelId: (json['user_channel_id'] as num?)?.toInt(),
       runMode: ((json['run_mode'] ?? '').toString().isEmpty)

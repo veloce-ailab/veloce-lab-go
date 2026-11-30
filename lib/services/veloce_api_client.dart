@@ -165,6 +165,7 @@ class VeloceApiClient {
     required String name,
     required String path,
     String location = 'device',
+    String deviceId = '',
   }) async {
     final resp = await _client.post(
       _uri('/api/user/advanced-chat/workspaces'),
@@ -173,10 +174,26 @@ class VeloceApiClient {
         'name': name,
         'path': path,
         'location': location,
+        if (deviceId.isNotEmpty) 'device_id': deviceId,
       }),
     );
     final data = _decodeResponse(resp);
     return WorkspaceItem.fromJson(Map<String, dynamic>.from(data as Map));
+  }
+
+  Future<List<ConnectorDeviceItem>> fetchDevices() async {
+    final resp = await _client.get(
+      _uri('/api/user/advanced-chat/devices'),
+      headers: _headers(jsonBody: false),
+    );
+    final data = _decodeResponse(resp);
+    if (data is List) {
+      return data
+          .whereType<Map>()
+          .map((e) => ConnectorDeviceItem.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    }
+    return const [];
   }
 
   Future<void> deleteWorkspace(String workspaceId) async {
@@ -277,6 +294,8 @@ class VeloceApiClient {
             session.connectorApprovalMode == 'full_access' ||
                 session.connectorAutoApprove,
         if (session.workspaceId.isNotEmpty) 'workspace_id': session.workspaceId,
+        if (session.connectorDeviceId.isNotEmpty)
+          'connector_device_id': session.connectorDeviceId,
         if (session.workspacePath.isNotEmpty)
           'connector_workspace_path': session.workspacePath,
         if (session.modelName.isNotEmpty) 'model_name': session.modelName,
@@ -383,6 +402,7 @@ class VeloceApiClient {
     required List<Map<String, dynamic>> messages,
     String? workspaceId,
     String? workspacePath,
+    String? connectorDeviceId,
     String? runMode,
     String? agentId,
     List<String>? skillIds,
@@ -410,6 +430,8 @@ class VeloceApiClient {
       'progress_stream': true,
       if (workspaceId != null && workspaceId.isNotEmpty)
         'workspace_id': workspaceId,
+      if (connectorDeviceId != null && connectorDeviceId.isNotEmpty)
+        'connector_device_id': connectorDeviceId,
       if (workspacePath != null && workspacePath.isNotEmpty)
         'connector_workspace_path': workspacePath,
       if (runMode != null && runMode.isNotEmpty) 'mode': runMode,

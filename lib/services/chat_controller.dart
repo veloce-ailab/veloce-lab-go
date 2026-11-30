@@ -20,6 +20,7 @@ class ChatController extends ChangeNotifier {
   List<NamedResourceItem> _skills = const [];
   List<NamedResourceItem> _mcpServers = const [];
   List<NamedResourceItem> _knowledgeBases = const [];
+  List<ConnectorDeviceItem> _devices = const [];
 
   String _selectedWorkspaceId = ''; // '' means all workspaces
   ChatSessionItem? _activeSession;
@@ -43,6 +44,7 @@ class ChatController extends ChangeNotifier {
   String _streamingStatus = '';
   final List<String> _streamingTools = [];
   final List<OperationRecordItem> _streamingOperations = [];
+  final List<TimelineSegment> _streamingTimeline = [];
   List<PendingApprovalTask> _pendingApprovals = const [];
   final Set<String> _decidingApprovalIds = {};
   String? _errorMessage;
@@ -67,6 +69,25 @@ class ChatController extends ChangeNotifier {
   List<NamedResourceItem> get skills => _skills;
   List<NamedResourceItem> get mcpServers => _mcpServers;
   List<NamedResourceItem> get knowledgeBases => _knowledgeBases;
+  List<ConnectorDeviceItem> get devices => _devices;
+
+  String get defaultDeviceId {
+    for (final d in _devices) {
+      if (d.online) return d.id;
+    }
+    return _devices.isNotEmpty ? _devices.first.id : '';
+  }
+
+  String get effectiveDeviceId {
+    if (_activeSession != null &&
+        _activeSession!.connectorDeviceId.isNotEmpty) {
+      return _activeSession!.connectorDeviceId;
+    }
+    if (selectedWorkspace != null && selectedWorkspace!.deviceId.isNotEmpty) {
+      return selectedWorkspace!.deviceId;
+    }
+    return defaultDeviceId;
+  }
 
   String get selectedWorkspaceId => _selectedWorkspaceId;
   ChatSessionItem? get activeSession => _activeSession;
@@ -89,6 +110,8 @@ class ChatController extends ChangeNotifier {
   List<String> get streamingTools => List.unmodifiable(_streamingTools);
   List<OperationRecordItem> get streamingOperations =>
       List.unmodifiable(_streamingOperations);
+  List<TimelineSegment> get streamingTimeline =>
+      List.unmodifiable(_streamingTimeline);
   List<PendingApprovalTask> get pendingApprovals => _pendingApprovals;
   bool isDecidingApproval(String taskId) =>
       _decidingApprovalIds.contains(taskId);
@@ -228,6 +251,7 @@ class ChatController extends ChangeNotifier {
         _api.fetchSkills().catchError((Object _) => <NamedResourceItem>[]),
         _api.fetchMcpServers().catchError((Object _) => <NamedResourceItem>[]),
         _api.fetchKnowledgeBases().catchError((Object _) => <NamedResourceItem>[]),
+        _api.fetchDevices().catchError((Object _) => <ConnectorDeviceItem>[]),
       ]);
 
       _catalog = results[0] as List<ChannelCatalogItem>;
@@ -237,15 +261,17 @@ class ChatController extends ChangeNotifier {
       _skills = results[4] as List<NamedResourceItem>;
       _mcpServers = results[5] as List<NamedResourceItem>;
       _knowledgeBases = results[6] as List<NamedResourceItem>;
+      _devices = results[7] as List<ConnectorDeviceItem>;
       _authRequired = false;
 
-      // Ensure default /root/workspace exists on first run
+      // Ensure default /root/workspace exists on first run (bound to local device)
       if (_workspaces.isEmpty) {
         try {
           final created = await _api.createWorkspace(
             name: '默认工作区',
             path: defaultWorkspacePath,
             location: 'device',
+            deviceId: defaultDeviceId,
           );
           _workspaces = [created];
         } catch (_) {
@@ -357,6 +383,13 @@ class ChatController extends ChangeNotifier {
       _usage = await _api
           .fetchSessionUsage(sessionId)
           .catchError((_) => const SessionUsageInfo());
+      if (detail.latestRunId.isNotEmpty) {
+        _pendingApprovals = await _api
+            .fetchPendingApprovals(detail.latestRunId)
+            .catchError((_) => const <PendingApprovalTask>[]);
+      } else {
+        _pendingApprovals = const [];
+      }
     } catch (e) {
       _errorMessage = '加载会话失败: $e';
     } finally {
@@ -376,6 +409,13 @@ class ChatController extends ChangeNotifier {
           .catchError((_) => const SessionUsageInfo());
       final sessions = await _api.fetchSessions().catchError((_) => _sessions);
       _sessions = sessions;
+      final runIdToCheck =
+          _activeRunId.isNotEmpty ? _activeRunId : detail.latestRunId;
+      if (runIdToCheck.isNotEmpty) {
+        _pendingApprovals = await _api
+            .fetchPendingApprovals(runIdToCheck)
+            .catchError((_) => _pendingApprovals);
+      }
       notifyListeners();
     } catch (_) {}
   }
@@ -622,6 +662,7 @@ class ChatController extends ChangeNotifier {
     _streamingStatus = '正在连接模型...';
     _streamingTools.clear();
     _streamingOperations.clear();
+    _streamingTimeline.clear();
     _pendingApprovals = const [];
     notifyListeners();
 
@@ -642,6 +683,9 @@ class ChatController extends ChangeNotifier {
       workspaceId: session.workspaceId.isNotEmpty
           ? session.workspaceId
           : _selectedWorkspaceId,
+      connectorDeviceId: session.connectorDeviceId.isNotEmpty
+          ? session.connectorDeviceId
+          : effectiveDeviceId,
       workspacePath: session.workspacePath.isNotEmpty
           ? session.workspacePath
           : effectiveWorkspacePath,
@@ -675,7 +719,11 @@ class ChatController extends ChangeNotifier {
           _streamingStatus = _friendlyStatus(msg);
         } else if (type == 'text') {
           final delta = (p['delta'] ?? p['text'] ?? '').toString();
-          _streamingContent += delta;
+          final round = (p['round'] as num?)?.toInt() ?? 1;
+          if (delta.isNotEmpty) {
+            _streamingContent += delta;
+            _appendStreamingText(delta, round: round);
+          }
         } else if (type == 'reasoning' || type == 'thinking') {
           final delta = (p['delta'] ?? p['text'] ?? '').toString();
           _streamingReasoning += delta;
@@ -737,12 +785,43 @@ class ChatController extends ChangeNotifier {
     return raw.isEmpty ? '正在执行...' : raw;
   }
 
+  void _appendStreamingText(String delta, {int round = 1}) {
+    if (_streamingTimeline.isNotEmpty &&
+        _streamingTimeline.last.isText &&
+        _streamingTimeline.last.round == round) {
+      _streamingTimeline[_streamingTimeline.length - 1] =
+          _streamingTimeline.last
+              .copyWithText('${_streamingTimeline.last.text}$delta');
+    } else {
+      _streamingTimeline.add(
+        TimelineSegment.text(
+          id: 'live_text_${_streamingTimeline.length}_r$round',
+          round: round,
+          text: delta,
+        ),
+      );
+    }
+  }
+
   void _upsertStreamingOperation(OperationRecordItem incoming) {
     final idx = _streamingOperations.indexWhere((e) => e.id == incoming.id);
+    OperationRecordItem merged = incoming;
     if (idx < 0) {
       _streamingOperations.add(incoming);
     } else {
-      _streamingOperations[idx] = _streamingOperations[idx].mergeWith(incoming);
+      merged = _streamingOperations[idx].mergeWith(incoming);
+      _streamingOperations[idx] = merged;
+    }
+
+    final segIdx = _streamingTimeline
+        .indexWhere((s) => s.isOperation && s.operation!.id == incoming.id);
+    if (segIdx < 0) {
+      _streamingTimeline.add(
+        TimelineSegment.operation(id: incoming.id, op: merged),
+      );
+    } else {
+      _streamingTimeline[segIdx] =
+          _streamingTimeline[segIdx].copyWithOperation(merged);
     }
   }
 
@@ -762,9 +841,12 @@ class ChatController extends ChangeNotifier {
   }
 
   Future<void> _pollPendingApprovalsOnce() async {
-    if (_activeRunId.isEmpty || !_isStreaming) return;
+    final runId = _activeRunId.isNotEmpty
+        ? _activeRunId
+        : (_activeSession?.latestRunId ?? '');
+    if (runId.isEmpty) return;
     try {
-      final list = await _api.fetchPendingApprovals(_activeRunId);
+      final list = await _api.fetchPendingApprovals(runId);
       final changed = list.length != _pendingApprovals.length ||
           list.any((item) => !_pendingApprovals.any((p) => p.id == item.id));
       if (changed) {
@@ -832,6 +914,7 @@ class ChatController extends ChangeNotifier {
         reasoning: _streamingReasoning,
         toolSummaries: List<String>.from(_streamingTools),
         operations: List<OperationRecordItem>.from(_streamingOperations),
+        timeline: List<TimelineSegment>.from(_streamingTimeline),
         createdAt: DateTime.now().toIso8601String(),
       );
       if (_activeSession != null) {
@@ -847,6 +930,8 @@ class ChatController extends ChangeNotifier {
     _streamingStatus = '';
     _streamingTools.clear();
     _streamingOperations.clear();
+    _streamingTimeline.clear();
+    _streamingTimeline.clear();
     _pendingApprovals = const [];
     notifyListeners();
 

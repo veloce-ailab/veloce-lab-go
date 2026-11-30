@@ -1,7 +1,70 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_markdown/flutter_markdown.dart';
 
 import '../models/chat_models.dart';
 import '../theme/app_theme.dart';
+
+/// Renders interleaved text segments and operation/tool/reasoning cards in exact
+/// execution order (e.g., reasoning -> intermediate text -> command -> text -> tool -> final text).
+class ConversationTimelineView extends StatelessWidget {
+  final List<TimelineSegment> segments;
+  final bool live;
+
+  const ConversationTimelineView({
+    super.key,
+    required this.segments,
+    this.live = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (segments.isEmpty) return const SizedBox.shrink();
+
+    final mdStyle = MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
+      p: const TextStyle(fontSize: 14.5, height: 1.5),
+      code: const TextStyle(
+        fontFamily: 'monospace',
+        fontSize: 12.5,
+        backgroundColor: Color(0xFF0A0E17),
+      ),
+      codeblockDecoration: BoxDecoration(
+        color: const Color(0xFF0A0E17),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.08),
+        ),
+      ),
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (var i = 0; i < segments.length; i++)
+          if (segments[i].isOperation)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: _OperationCard(
+                operation: segments[i].operation!,
+                live: live,
+              ),
+            )
+          else if (segments[i].text.trim().isNotEmpty)
+            Padding(
+              padding: EdgeInsets.only(
+                bottom: i == segments.length - 1 ? 0 : 10,
+              ),
+              child: MarkdownBody(
+                data: live && i == segments.length - 1
+                    ? '${segments[i].text}▍'
+                    : segments[i].text,
+                selectable: !live,
+                styleSheet: mdStyle,
+              ),
+            ),
+      ],
+    );
+  }
+}
 
 class OperationTimeline extends StatelessWidget {
   final List<OperationRecordItem> operations;
