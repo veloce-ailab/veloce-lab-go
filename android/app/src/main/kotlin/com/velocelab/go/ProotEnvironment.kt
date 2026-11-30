@@ -358,6 +358,79 @@ class ProotEnvironment(private val context: Context) {
         }
     }
 
+    private fun readSymlinkTarget(file: File): String? {
+        return try {
+            Os.readlink(file.absolutePath)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    /**
+     * Ubuntu 26.04 ships rust-coreutils (`0.8.0`) as default while pre-installing
+     * standalone GNU coreutils (`/usr/bin/gnu*`). `rust-coreutils 0.8.0` reads the
+     * kernel's raw `AT_EXECFN` (`/dev/fd/<n>` from `tawcroot`'s `execveat`), which
+     * aborts with `coreutils: unknown program '3'`. Redirect all coreutils symlinks
+     * to the pre-installed `/usr/bin/gnu*` binaries.
+     */
+    fun ensureGnuCoreutilsLinks() {
+        val usrBin = File(rootfsDir, "usr/bin")
+        val usrSbin = File(rootfsDir, "usr/sbin")
+        if (!usrBin.isDirectory) return
+
+        if (readSymlinkTarget(File(usrBin, "env")) == "gnuenv" &&
+            readSymlinkTarget(File(usrBin, "mkdir")) == "gnumkdir"
+        ) {
+            return
+        }
+
+        val entries = usrBin.listFiles() ?: return
+        for (file in entries) {
+            val name = file.name
+            if (!name.startsWith("gnu") || name.length <= 3) continue
+            if (isSymlink(file) || !file.isFile) continue
+
+            val utilName = name.removePrefix("gnu")
+            val linkFile = File(usrBin, utilName)
+            val target = readSymlinkTarget(linkFile)
+            if (target != null &&
+                (target.contains("/coreutils/") ||
+                    target.endsWith("/coreutils") ||
+                    target == "coreutils")
+            ) {
+                try {
+                    linkFile.delete()
+                    Os.symlink(name, linkFile.absolutePath)
+                } catch (_: Throwable) {
+                }
+            }
+        }
+
+        val gnuChroot = File(usrSbin, "gnuchroot")
+        if (gnuChroot.isFile && !isSymlink(gnuChroot)) {
+            val binChroot = File(usrBin, "chroot")
+            if (readSymlinkTarget(binChroot)?.contains("coreutils") == true) {
+                try {
+                    binChroot.delete()
+                    Os.symlink("../sbin/gnuchroot", binChroot.absolutePath)
+                } catch (_: Throwable) {
+                }
+            }
+            val sbinChroot = File(usrSbin, "chroot")
+            if ((!sbinChroot.exists() && !isSymlink(sbinChroot)) ||
+                readSymlinkTarget(sbinChroot)?.contains("coreutils") == true
+            ) {
+                try {
+                    if (sbinChroot.exists() || isSymlink(sbinChroot)) {
+                        sbinChroot.delete()
+                    }
+                    Os.symlink("gnuchroot", sbinChroot.absolutePath)
+                } catch (_: Throwable) {
+                }
+            }
+        }
+    }
+
     private fun applyMode(file: File, mode: Int) {
         try {
             Os.chmod(file.absolutePath, mode and 0x1FF)
@@ -398,6 +471,7 @@ class ProotEnvironment(private val context: Context) {
 
         configureAptSources(config)
         writeHelperScripts(config)
+        ensureGnuCoreutilsLinks()
         rootfsMarker.writeText("ok\n")
     }
 
@@ -713,6 +787,7 @@ class ProotEnvironment(private val context: Context) {
         File(rootfsDir, "dev").mkdirs()
         File(rootfsDir, "proc").mkdirs()
         File(rootfsDir, "sys").mkdirs()
+        ensureGnuCoreutilsLinks()
 
         val args = mutableListOf(
             tawcrootBinary.absolutePath,
