@@ -40,6 +40,9 @@ class LogEntry {
 }
 
 class AppConfig {
+  final String connectionMode; // 'local' | 'remote'
+  final String remoteUrl;
+  final String remoteApiToken;
   final bool useChinaMirror;
   final String repoUrl;
   final String branch;
@@ -51,6 +54,9 @@ class AppConfig {
   final String customRootfsUrl;
 
   const AppConfig({
+    this.connectionMode = 'local',
+    this.remoteUrl = '',
+    this.remoteApiToken = '',
     this.useChinaMirror = true,
     this.repoUrl = 'https://github.com/veloce-ailab/veloce-lab.git',
     this.branch = 'main',
@@ -62,7 +68,31 @@ class AppConfig {
     this.customRootfsUrl = '',
   });
 
+  bool get isRemoteMode => connectionMode == 'remote';
+
+  String get normalizedRemoteUrl {
+    var url = remoteUrl.trim();
+    if (url.isEmpty) return '';
+    if (!url.startsWith('http://') && !url.startsWith('https://')) {
+      url = 'http://$url';
+    }
+    while (url.endsWith('/')) {
+      url = url.substring(0, url.length - 1);
+    }
+    return url;
+  }
+
+  String get effectiveServerUrl {
+    if (isRemoteMode && normalizedRemoteUrl.isNotEmpty) {
+      return normalizedRemoteUrl;
+    }
+    return 'http://127.0.0.1:$port';
+  }
+
   AppConfig copyWith({
+    String? connectionMode,
+    String? remoteUrl,
+    String? remoteApiToken,
     bool? useChinaMirror,
     String? repoUrl,
     String? branch,
@@ -74,6 +104,9 @@ class AppConfig {
     String? customRootfsUrl,
   }) {
     return AppConfig(
+      connectionMode: connectionMode ?? this.connectionMode,
+      remoteUrl: remoteUrl ?? this.remoteUrl,
+      remoteApiToken: remoteApiToken ?? this.remoteApiToken,
       useChinaMirror: useChinaMirror ?? this.useChinaMirror,
       repoUrl: repoUrl ?? this.repoUrl,
       branch: branch ?? this.branch,

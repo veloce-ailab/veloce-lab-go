@@ -30,6 +30,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late final TextEditingController _portCtrl;
   late final TextEditingController _repoCtrl;
   late final TextEditingController _branchCtrl;
+  late final TextEditingController _remoteUrlCtrl;
+  late final TextEditingController _remoteTokenCtrl;
+  bool _testingRemote = false;
 
   @override
   void initState() {
@@ -38,6 +41,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _portCtrl = TextEditingController(text: cfg.port.toString());
     _repoCtrl = TextEditingController(text: cfg.repoUrl);
     _branchCtrl = TextEditingController(text: cfg.branch);
+    _remoteUrlCtrl = TextEditingController(text: cfg.remoteUrl);
+    _remoteTokenCtrl = TextEditingController(text: cfg.remoteApiToken);
   }
 
   @override
@@ -45,7 +50,35 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _portCtrl.dispose();
     _repoCtrl.dispose();
     _branchCtrl.dispose();
+    _remoteUrlCtrl.dispose();
+    _remoteTokenCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _saveRemoteSettings({required String mode}) async {
+    final url = _remoteUrlCtrl.text.trim();
+    if (mode == 'remote' && url.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('请先填写远程实例地址')),
+      );
+      return;
+    }
+    await widget.controller.updateConfig(
+      widget.controller.config.copyWith(
+        connectionMode: mode,
+        remoteUrl: url,
+        remoteApiToken: _remoteTokenCtrl.text.trim(),
+      ),
+    );
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(mode == 'remote'
+              ? '已切换到远程实例: ${widget.controller.serverUrl}'
+              : '已切换回本地 PRoot 实例'),
+        ),
+      );
+    }
   }
 
   Future<void> _saveBasicSettings() async {
@@ -204,6 +237,100 @@ class _SettingsScreenState extends State<SettingsScreen> {
         return ListView(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
           children: [
+            const _SectionHeader(title: '连接模式与远程实例'),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(
+                      width: double.infinity,
+                      child: SegmentedButton<String>(
+                        segments: const [
+                          ButtonSegment(
+                            value: 'local',
+                            icon: Icon(Icons.phone_android_rounded, size: 17),
+                            label: Text('本地 PRoot'),
+                          ),
+                          ButtonSegment(
+                            value: 'remote',
+                            icon: Icon(Icons.cloud_outlined, size: 17),
+                            label: Text('远程实例'),
+                          ),
+                        ],
+                        selected: {cfg.connectionMode},
+                        onSelectionChanged: (set) {
+                          final nextMode = set.first;
+                          if (nextMode == 'local') {
+                            _saveRemoteSettings(mode: 'local');
+                          } else {
+                            widget.controller.updateConfig(
+                              cfg.copyWith(connectionMode: 'remote'),
+                            );
+                          }
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _remoteUrlCtrl,
+                      decoration: const InputDecoration(
+                        labelText: '远程 Veloce Lab 地址',
+                        hintText: 'https://veloce.example.com 或 http://192.168.1.10:3000',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _remoteTokenCtrl,
+                      obscureText: true,
+                      decoration: const InputDecoration(
+                        labelText: 'API Token / Bearer（可选）',
+                        hintText: '使用账号密码登录时可留空',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        OutlinedButton.icon(
+                          onPressed: _testingRemote
+                              ? null
+                              : () async {
+                                  setState(() => _testingRemote = true);
+                                  final (_, msg) = await widget.controller
+                                      .testRemoteConnection(
+                                          _remoteUrlCtrl.text);
+                                  if (mounted) {
+                                    setState(() => _testingRemote = false);
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(content: Text(msg)),
+                                    );
+                                  }
+                                },
+                          icon: _testingRemote
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child:
+                                      CircularProgressIndicator(strokeWidth: 2),
+                                )
+                              : const Icon(Icons.wifi_tethering_rounded,
+                                  size: 17),
+                          label: const Text('测试连接'),
+                        ),
+                        const Spacer(),
+                        FilledButton.icon(
+                          onPressed: () => _saveRemoteSettings(mode: 'remote'),
+                          icon: const Icon(Icons.cloud_done_outlined, size: 17),
+                          label: const Text('连接远程'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
             const _SectionHeader(title: '后台运行保活'),
             Card(
               child: Column(

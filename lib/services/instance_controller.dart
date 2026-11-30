@@ -47,9 +47,10 @@ class InstanceController extends ChangeNotifier {
   bool get isBuilding => _isBuilding;
   bool get isExecutingCommand => _isExecutingCommand;
   bool get isSupportedPlatform => _channel.isSupportedPlatform;
+  bool get isRemoteMode => _config.isRemoteMode;
   List<LogEntry> get logs => List.unmodifiable(_logs);
 
-  String get serverUrl => 'http://127.0.0.1:${_config.port}';
+  String get serverUrl => _config.effectiveServerUrl;
 
   Duration get uptime {
     if (_serverStatus != ServerStatus.running &&
@@ -73,7 +74,13 @@ class InstanceController extends ChangeNotifier {
     _attachStreams();
     await refreshStatus();
 
-    if (_snapshot.isFullyInstalled) {
+    if (_config.isRemoteMode && _config.normalizedRemoteUrl.isNotEmpty) {
+      _envStage = EnvironmentStage.ready;
+      _serverStatus = ServerStatus.running;
+      _appendSystemLog('已启用远程实例模式: $serverUrl');
+      await _checkHttpHealth();
+      _startHealthMonitoring();
+    } else if (_snapshot.isFullyInstalled) {
       _envStage = EnvironmentStage.ready;
       if (_snapshot.serverRunning) {
         _serverStatus = ServerStatus.running;
@@ -353,10 +360,56 @@ class InstanceController extends ChangeNotifier {
   }
 
   Future<void> updateConfig(AppConfig next) async {
+    final endpointChanged =
+        next.effectiveServerUrl != _config.effectiveServerUrl ||
+            next.connectionMode != _config.connectionMode;
     _config = next;
     await _saveConfig(next);
+    if (endpointChanged) {
+      _httpHealthy = false;
+      if (_config.isRemoteMode && _config.normalizedRemoteUrl.isNotEmpty) {
+        _envStage = EnvironmentStage.ready;
+        _serverStatus = ServerStatus.running;
+        await _checkHttpHealth();
+        _startHealthMonitoring();
+      } else {
+        await refreshStatus();
+        if (_snapshot.isFullyInstalled) {
+          _envStage = EnvironmentStage.ready;
+          if (_snapshot.serverRunning) {
+            await _checkHttpHealth();
+          }
+        } else {
+          _envStage = EnvironmentStage.uninitialized;
+        }
+      }
+    }
     notifyListeners();
   }
+
+  Future<(bool, String)> testRemoteConnection(String rawUrl) async {
+    var url = rawUrl.trim();
+    if (url.isEmpty) return (false, '请输入远程服务器地址');
+    if (!url.startsWith('http://') && !url.startsWith('https://')) {
+      url = 'http://$url';
+    }
+    while (url.endsWith('/')) {
+      url = url.substring(0, url.length - 1);
+    }
+    try {
+      final resp = await http
+          .get(Uri.parse('$url/api/auth/configuration'))
+          .timeout(const Duration(seconds: 5));
+      if (resp.statusCode >= 200 && resp.statusCode < 500) {
+        return (true, '连接成功 (HTTP ${resp.statusCode})');
+      }
+      return (false, '服务器返回 HTTP ${resp.statusCode}');
+    } catch (e) {
+      return (false, '无法连接: $e');
+    }
+  }
+
+  Future<bool> checkHealthNow() => _checkHttpHealth();
 
   void clearLogs() {
     _logs.clear();
@@ -434,6 +487,9 @@ class InstanceController extends ChangeNotifier {
   Future<void> _loadConfig() async {
     final prefs = await SharedPreferences.getInstance();
     _config = AppConfig(
+      connectionMode: prefs.getString('connectionMode') ?? 'local',
+      remoteUrl: prefs.getString('remoteUrl') ?? '',
+      remoteApiToken: prefs.getString('remoteApiToken') ?? '',
       useChinaMirror: prefs.getBool('useChinaMirror') ?? true,
       repoUrl: prefs.getString('repoUrl') ??
           'https://github.com/veloce-ailab/veloce-lab.git',
@@ -449,6 +505,9 @@ class InstanceController extends ChangeNotifier {
 
   Future<void> _saveConfig(AppConfig c) async {
     final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('connectionMode', c.connectionMode);
+    await prefs.setString('remoteUrl', c.remoteUrl);
+    await prefs.setString('remoteApiToken', c.remoteApiToken);
     await prefs.setBool('useChinaMirror', c.useChinaMirror);
     await prefs.setString('repoUrl', c.repoUrl);
     await prefs.setString('branch', c.branch);

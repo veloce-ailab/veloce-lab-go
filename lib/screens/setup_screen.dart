@@ -48,6 +48,98 @@ class _SetupScreenState extends State<SetupScreen> {
     super.dispose();
   }
 
+  Future<void> _showConnectRemoteDialog() async {
+    final urlCtrl =
+        TextEditingController(text: widget.controller.config.remoteUrl);
+    final tokenCtrl =
+        TextEditingController(text: widget.controller.config.remoteApiToken);
+    String? testResult;
+    bool testing = false;
+
+    final connected = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('连接远程 Veloce Lab 实例'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: urlCtrl,
+                decoration: const InputDecoration(
+                  labelText: '远程服务器地址',
+                  hintText: 'https://your-veloce.example.com 或 http://192.168.1.10:3000',
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: tokenCtrl,
+                obscureText: true,
+                decoration: const InputDecoration(
+                  labelText: 'API Token / Bearer（可选）',
+                  hintText: '若使用账号密码登录可留空',
+                ),
+              ),
+              if (testResult != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  testResult!,
+                  style: const TextStyle(fontSize: 12, color: Colors.lightBlueAccent),
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: testing
+                  ? null
+                  : () async {
+                      setDialogState(() {
+                        testing = true;
+                        testResult = '正在测试连接...';
+                      });
+                      final (_, msg) = await widget.controller
+                          .testRemoteConnection(urlCtrl.text);
+                      if (ctx.mounted) {
+                        setDialogState(() {
+                          testing = false;
+                          testResult = msg;
+                        });
+                      }
+                    },
+              child: const Text('测试连接'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                final url = urlCtrl.text.trim();
+                if (url.isEmpty) return;
+                await widget.controller.updateConfig(
+                  widget.controller.config.copyWith(
+                    connectionMode: 'remote',
+                    remoteUrl: url,
+                    remoteApiToken: tokenCtrl.text.trim(),
+                  ),
+                );
+                if (ctx.mounted) Navigator.of(ctx).pop(true);
+              },
+              child: const Text('连接并进入'),
+            ),
+          ],
+        ),
+      ),
+    );
+    urlCtrl.dispose();
+    tokenCtrl.dispose();
+    if (connected == true && mounted) {
+      widget.onFinished();
+    }
+  }
+
   Future<void> _startBootstrap() async {
     final port = int.tryParse(_portCtrl.text.trim()) ?? 3000;
     await widget.controller.updateConfig(
@@ -386,11 +478,24 @@ class _SetupScreenState extends State<SetupScreen> {
                   ),
                 ),
                 const SizedBox(height: 10),
-                if (!isRunning)
+                if (!isRunning) ...[
+                  OutlinedButton.icon(
+                    onPressed: _showConnectRemoteDialog,
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size.fromHeight(46),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    icon: const Icon(Icons.cloud_outlined),
+                    label: const Text('直接连接远程 Veloce Lab 实例（免装 PRoot）'),
+                  ),
+                  const SizedBox(height: 6),
                   TextButton(
                     onPressed: widget.onFinished,
                     child: const Text('跳过初始化，先进入主页查看'),
                   ),
+                ],
               ],
             ),
           ),

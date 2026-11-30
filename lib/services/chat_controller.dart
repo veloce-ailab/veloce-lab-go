@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/chat_models.dart';
 import 'instance_controller.dart';
@@ -16,6 +17,9 @@ class ChatController extends ChangeNotifier {
   List<WorkspaceItem> _workspaces = const [];
   List<ChatSessionItem> _sessions = const [];
   List<AgentItem> _agents = const [];
+  List<NamedResourceItem> _skills = const [];
+  List<NamedResourceItem> _mcpServers = const [];
+  List<NamedResourceItem> _knowledgeBases = const [];
 
   String _selectedWorkspaceId = ''; // '' means all workspaces
   ChatSessionItem? _activeSession;
@@ -47,7 +51,10 @@ class ChatController extends ChangeNotifier {
   Timer? _approvalPollTimer;
 
   ChatController({required this.instanceController}) {
-    _api = VeloceApiClient(baseUrl: instanceController.serverUrl);
+    _api = VeloceApiClient(
+      baseUrl: instanceController.serverUrl,
+      bearerToken: instanceController.config.remoteApiToken,
+    );
     instanceController.addListener(_onInstanceChanged);
   }
 
@@ -57,6 +64,9 @@ class ChatController extends ChangeNotifier {
   List<WorkspaceItem> get workspaces => _workspaces;
   List<ChatSessionItem> get sessions => _sessions;
   List<AgentItem> get agents => _agents;
+  List<NamedResourceItem> get skills => _skills;
+  List<NamedResourceItem> get mcpServers => _mcpServers;
+  List<NamedResourceItem> get knowledgeBases => _knowledgeBases;
 
   String get selectedWorkspaceId => _selectedWorkspaceId;
   ChatSessionItem? get activeSession => _activeSession;
@@ -126,8 +136,21 @@ class ChatController extends ChangeNotifier {
   }
 
   void _onInstanceChanged() {
-    if (_api.baseUrl != instanceController.serverUrl) {
-      _api.baseUrl = instanceController.serverUrl;
+    final nextUrl = instanceController.serverUrl;
+    final nextToken = instanceController.config.isRemoteMode
+        ? instanceController.config.remoteApiToken
+        : '';
+    if (_api.baseUrl != nextUrl || _api.bearerToken != nextToken) {
+      _api.baseUrl = nextUrl;
+      _api.bearerToken = nextToken;
+      _api.setCookieHeader(null);
+      _activeSession = null;
+      _sessions = const [];
+      _workspaces = const [];
+      _catalog = const [];
+      _selectedWorkspaceId = '';
+      _hasInitialSynced = false;
+      notifyListeners();
     }
     if (instanceController.httpHealthy &&
         !_hasInitialSynced &&
@@ -140,10 +163,32 @@ class ChatController extends ChangeNotifier {
     }
   }
 
+  Future<void> _restoreSavedCookie() async {
+    if (_api.hasSessionCookie) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getString('cookie_${_api.baseUrl}');
+      if (saved != null && saved.isNotEmpty) {
+        _api.setCookieHeader(saved);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _persistCookie() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final cookie = _api.cookieHeader;
+      if (cookie != null && cookie.isNotEmpty) {
+        await prefs.setString('cookie_${_api.baseUrl}', cookie);
+      }
+    } catch (_) {}
+  }
+
   Future<bool> login(String username, String password) async {
     try {
       final ok = await _api.login(username, password);
       if (ok) {
+        await _persistCookie();
         _authRequired = false;
         _errorMessage = null;
         notifyListeners();
@@ -163,6 +208,8 @@ class ChatController extends ChangeNotifier {
     _errorMessage = null;
     notifyListeners();
 
+    await _restoreSavedCookie();
+
     try {
       final results = await Future.wait([
         _api.fetchCatalog().catchError((Object e) {
@@ -178,12 +225,18 @@ class ChatController extends ChangeNotifier {
           return <ChatSessionItem>[];
         }),
         _api.fetchAgents().catchError((Object _) => <AgentItem>[]),
+        _api.fetchSkills().catchError((Object _) => <NamedResourceItem>[]),
+        _api.fetchMcpServers().catchError((Object _) => <NamedResourceItem>[]),
+        _api.fetchKnowledgeBases().catchError((Object _) => <NamedResourceItem>[]),
       ]);
 
       _catalog = results[0] as List<ChannelCatalogItem>;
       _workspaces = results[1] as List<WorkspaceItem>;
       _sessions = results[2] as List<ChatSessionItem>;
       _agents = results[3] as List<AgentItem>;
+      _skills = results[4] as List<NamedResourceItem>;
+      _mcpServers = results[5] as List<NamedResourceItem>;
+      _knowledgeBases = results[6] as List<NamedResourceItem>;
       _authRequired = false;
 
       // Ensure default /root/workspace exists on first run
@@ -594,6 +647,11 @@ class ChatController extends ChangeNotifier {
           : effectiveWorkspacePath,
       runMode: session.runMode,
       agentId: session.agentId,
+      skillIds: session.skillIds,
+      mcpServerIds: session.mcpServerIds,
+      knowledgeBaseIds: session.knowledgeBaseIds,
+      connectorApprovalMode: session.connectorApprovalMode,
+      connectorAutoApprove: session.connectorAutoApprove,
       maxTokens: session.maxTokens > 0 ? session.maxTokens : null,
       temperature: session.temperature,
       reasoningEffort: session.reasoningEffort,
@@ -728,6 +786,25 @@ class ChatController extends ChangeNotifier {
       _errorMessage = '提交审批决定失败: $e';
     } finally {
       _decidingApprovalIds.remove(taskId);
+      notifyListeners();
+    }
+  }
+
+  Future<void> renameActiveSession(String newTitle) async {
+    final session = _activeSession;
+    final trimmed = newTitle.trim();
+    if (session == null || trimmed.isEmpty) return;
+    await updateActiveSessionSettings(session.copyWith(title: trimmed));
+  }
+
+  Future<void> restartFromMessage(String messageId) async {
+    final session = _activeSession;
+    if (session == null || _isStreaming) return;
+    try {
+      await _api.restartFromMessage(session.id, messageId);
+      await refreshActiveSession();
+    } catch (e) {
+      _errorMessage = '重发/重置消息失败: $e';
       notifyListeners();
     }
   }

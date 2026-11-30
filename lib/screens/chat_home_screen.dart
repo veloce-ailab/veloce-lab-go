@@ -483,12 +483,14 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
           ),
           body: Column(
             children: [
-              // PRoot backend status banner when not ready
+              // PRoot / Remote backend status banner when not ready
               if (!inst.httpHealthy)
                 _BackendStatusBanner(
                   controller: inst,
                   onOpenTerminal: widget.onOpenTerminal,
-                  onOpenMonitor: widget.onOpenInstanceMonitor,
+                  onOpenMonitor: inst.isRemoteMode
+                      ? widget.onOpenSettings
+                      : widget.onOpenInstanceMonitor,
                 ),
 
               // Auth prompt banner if backend requires login
@@ -558,7 +560,13 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
                                 messages.length + (chat.isStreaming ? 1 : 0),
                             itemBuilder: (context, index) {
                               if (index < messages.length) {
-                                return _MessageBubble(message: messages[index]);
+                                final m = messages[index];
+                                return _MessageBubble(
+                                  message: m,
+                                  onRestart: m.id.startsWith('local_')
+                                      ? null
+                                      : () => chat.restartFromMessage(m.id),
+                                );
                               }
                               return _StreamingAssistantBubble(
                                 content: chat.streamingContent,
@@ -609,6 +617,37 @@ class _BackendStatusBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (controller.isRemoteMode) {
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        color: AppTheme.dangerRed.withValues(alpha: 0.14),
+        child: Row(
+          children: [
+            const Icon(Icons.cloud_off_rounded,
+                size: 18, color: Colors.redAccent),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                '无法连接远程实例 (${controller.serverUrl})',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12.5),
+              ),
+            ),
+            TextButton(
+              onPressed: () => controller.checkHealthNow(),
+              child: const Text('重试'),
+            ),
+            TextButton(
+              onPressed: onOpenMonitor,
+              child: const Text('设置'),
+            ),
+          ],
+        ),
+      );
+    }
+
     final isStarting = controller.serverStatus == ServerStatus.starting ||
         controller.serverStatus == ServerStatus.running;
     return Container(
@@ -751,8 +790,12 @@ class _EmptyChatWelcome extends StatelessWidget {
 
 class _MessageBubble extends StatefulWidget {
   final ChatMessageItem message;
+  final VoidCallback? onRestart;
 
-  const _MessageBubble({required this.message});
+  const _MessageBubble({
+    required this.message,
+    this.onRestart,
+  });
 
   @override
   State<_MessageBubble> createState() => _MessageBubbleState();
@@ -882,28 +925,44 @@ class _MessageBubbleState extends State<_MessageBubble> {
               ),
             ),
             const SizedBox(height: 6),
-            Align(
-              alignment: Alignment.centerRight,
-              child: InkWell(
-                borderRadius: BorderRadius.circular(6),
-                onTap: () {
-                  Clipboard.setData(ClipboardData(text: msg.visibleText));
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('已复制回复内容'),
-                      duration: Duration(seconds: 1),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                if (widget.onRestart != null)
+                  InkWell(
+                    borderRadius: BorderRadius.circular(6),
+                    onTap: widget.onRestart,
+                    child: Padding(
+                      padding: const EdgeInsets.all(4),
+                      child: Icon(
+                        Icons.replay_rounded,
+                        size: 15,
+                        color: Colors.white.withValues(alpha: 0.45),
+                      ),
                     ),
-                  );
-                },
-                child: Padding(
-                  padding: const EdgeInsets.all(4),
-                  child: Icon(
-                    Icons.copy_rounded,
-                    size: 15,
-                    color: Colors.white.withValues(alpha: 0.45),
+                  ),
+                const SizedBox(width: 6),
+                InkWell(
+                  borderRadius: BorderRadius.circular(6),
+                  onTap: () {
+                    Clipboard.setData(ClipboardData(text: msg.visibleText));
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('已复制回复内容'),
+                        duration: Duration(seconds: 1),
+                      ),
+                    );
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: Icon(
+                      Icons.copy_rounded,
+                      size: 15,
+                      color: Colors.white.withValues(alpha: 0.45),
+                    ),
                   ),
                 ),
-              ),
+              ],
             ),
           ],
         ),

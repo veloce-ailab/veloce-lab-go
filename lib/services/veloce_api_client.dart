@@ -16,10 +16,17 @@ class VeloceAuthRequiredException implements Exception {
 
 class VeloceApiClient {
   String baseUrl;
+  String? bearerToken;
   String? _cookieHeader;
   final http.Client _client = http.Client();
 
-  VeloceApiClient({required this.baseUrl});
+  VeloceApiClient({required this.baseUrl, this.bearerToken});
+
+  String? get cookieHeader => _cookieHeader;
+
+  void setCookieHeader(String? value) {
+    _cookieHeader = value;
+  }
 
   bool get hasSessionCookie =>
       _cookieHeader != null && _cookieHeader!.isNotEmpty;
@@ -33,6 +40,9 @@ class VeloceApiClient {
     }
     if (_cookieHeader != null && _cookieHeader!.isNotEmpty) {
       h['Cookie'] = _cookieHeader!;
+    }
+    if (bearerToken != null && bearerToken!.trim().isNotEmpty) {
+      h['Authorization'] = 'Bearer ${bearerToken!.trim()}';
     }
     return h;
   }
@@ -222,6 +232,13 @@ class VeloceApiClient {
         'title': session.title,
         'run_mode': session.runMode,
         if (session.agentId.isNotEmpty) 'agent_id': session.agentId,
+        'skill_ids': session.skillIds,
+        'mcp_server_ids': session.mcpServerIds,
+        'knowledge_base_ids': session.knowledgeBaseIds,
+        'connector_approval_mode': session.connectorApprovalMode,
+        'connector_auto_approve':
+            session.connectorApprovalMode == 'full_access' ||
+                session.connectorAutoApprove,
         if (session.workspaceId.isNotEmpty) 'workspace_id': session.workspaceId,
         if (session.workspacePath.isNotEmpty)
           'connector_workspace_path': session.workspacePath,
@@ -331,6 +348,11 @@ class VeloceApiClient {
     String? workspacePath,
     String? runMode,
     String? agentId,
+    List<String>? skillIds,
+    List<String>? mcpServerIds,
+    List<String>? knowledgeBaseIds,
+    String? connectorApprovalMode,
+    bool connectorAutoApprove = false,
     int? maxTokens,
     double? temperature,
     String? reasoningEffort,
@@ -355,6 +377,15 @@ class VeloceApiClient {
         'connector_workspace_path': workspacePath,
       if (runMode != null && runMode.isNotEmpty) 'mode': runMode,
       if (agentId != null && agentId.isNotEmpty) 'agent_id': agentId,
+      if (skillIds != null && skillIds.isNotEmpty) 'skill_ids': skillIds,
+      if (mcpServerIds != null && mcpServerIds.isNotEmpty)
+        'mcp_server_ids': mcpServerIds,
+      if (knowledgeBaseIds != null && knowledgeBaseIds.isNotEmpty)
+        'knowledge_base_ids': knowledgeBaseIds,
+      if (connectorApprovalMode != null && connectorApprovalMode.isNotEmpty)
+        'connector_approval_mode': connectorApprovalMode,
+      'connector_auto_approve':
+          connectorApprovalMode == 'full_access' || connectorAutoApprove,
       if (maxTokens != null && maxTokens > 0) 'max_tokens': maxTokens,
       if (temperature != null) 'temperature': temperature,
       if (reasoningEffort != null && reasoningEffort.isNotEmpty)
@@ -442,6 +473,60 @@ class VeloceApiClient {
       }),
     );
     _decodeResponse(resp);
+  }
+
+  Future<void> restartFromMessage(String sessionId, String messageId) async {
+    final resp = await _client.post(
+      _uri('/api/user/advanced-chat/sessions/$sessionId/messages/$messageId/restart'),
+      headers: _headers(),
+      body: jsonEncode({}),
+    );
+    _decodeResponse(resp);
+  }
+
+  Future<List<NamedResourceItem>> fetchSkills() async {
+    final resp = await _client.get(
+      _uri('/api/user/advanced-chat/skills'),
+      headers: _headers(jsonBody: false),
+    );
+    final data = _decodeResponse(resp);
+    if (data is List) {
+      return data
+          .whereType<Map>()
+          .map((e) => NamedResourceItem.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    }
+    return const [];
+  }
+
+  Future<List<NamedResourceItem>> fetchMcpServers() async {
+    final resp = await _client.get(
+      _uri('/api/user/advanced-chat/mcp-servers'),
+      headers: _headers(jsonBody: false),
+    );
+    final data = _decodeResponse(resp);
+    if (data is List) {
+      return data
+          .whereType<Map>()
+          .map((e) => NamedResourceItem.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    }
+    return const [];
+  }
+
+  Future<List<NamedResourceItem>> fetchKnowledgeBases() async {
+    final resp = await _client.get(
+      _uri('/api/user/advanced-chat/knowledge-bases'),
+      headers: _headers(jsonBody: false),
+    );
+    final data = _decodeResponse(resp);
+    if (data is List) {
+      return data
+          .whereType<Map>()
+          .map((e) => NamedResourceItem.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    }
+    return const [];
   }
 
   // ---- Admin Channels & Models ----

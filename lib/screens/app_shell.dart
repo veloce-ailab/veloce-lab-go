@@ -138,7 +138,9 @@ class _AppShellState extends State<AppShell> {
         }
 
         final shouldShowSetup = _forceShowSetup ||
-            (!_dismissedInitialSetup && !ctrl.snapshot.isFullyInstalled);
+            (!ctrl.isRemoteMode &&
+                !_dismissedInitialSetup &&
+                !ctrl.snapshot.isFullyInstalled);
 
         if (shouldShowSetup) {
           return SetupScreen(

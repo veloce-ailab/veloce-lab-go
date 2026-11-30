@@ -576,6 +576,26 @@ class ChatMessageItem {
   }
 }
 
+class NamedResourceItem {
+  final String id;
+  final String name;
+  final String description;
+
+  const NamedResourceItem({
+    required this.id,
+    required this.name,
+    this.description = '',
+  });
+
+  factory NamedResourceItem.fromJson(Map<String, dynamic> json) {
+    return NamedResourceItem(
+      id: (json['id'] ?? json['stable_id'] ?? '').toString(),
+      name: (json['name'] ?? json['title'] ?? 'Item').toString(),
+      description: (json['description'] ?? '').toString(),
+    );
+  }
+}
+
 class ChatSessionItem {
   final String id;
   final String title;
@@ -585,6 +605,11 @@ class ChatSessionItem {
   final int? userChannelId;
   final String runMode;
   final String agentId;
+  final List<String> skillIds;
+  final List<String> mcpServerIds;
+  final List<String> knowledgeBaseIds;
+  final String connectorApprovalMode;
+  final bool connectorAutoApprove;
   final int maxTokens;
   final double? temperature;
   final String reasoningEffort;
@@ -603,6 +628,11 @@ class ChatSessionItem {
     this.userChannelId,
     this.runMode = 'agent',
     this.agentId = '',
+    this.skillIds = const [],
+    this.mcpServerIds = const [],
+    this.knowledgeBaseIds = const [],
+    this.connectorApprovalMode = 'ask',
+    this.connectorAutoApprove = false,
     this.maxTokens = 0,
     this.temperature,
     this.reasoningEffort = '',
@@ -621,6 +651,11 @@ class ChatSessionItem {
     int? userChannelId,
     String? runMode,
     String? agentId,
+    List<String>? skillIds,
+    List<String>? mcpServerIds,
+    List<String>? knowledgeBaseIds,
+    String? connectorApprovalMode,
+    bool? connectorAutoApprove,
     int? maxTokens,
     double? temperature,
     bool clearTemperature = false,
@@ -638,6 +673,12 @@ class ChatSessionItem {
       userChannelId: userChannelId ?? this.userChannelId,
       runMode: runMode ?? this.runMode,
       agentId: agentId ?? this.agentId,
+      skillIds: skillIds ?? this.skillIds,
+      mcpServerIds: mcpServerIds ?? this.mcpServerIds,
+      knowledgeBaseIds: knowledgeBaseIds ?? this.knowledgeBaseIds,
+      connectorApprovalMode:
+          connectorApprovalMode ?? this.connectorApprovalMode,
+      connectorAutoApprove: connectorAutoApprove ?? this.connectorAutoApprove,
       maxTokens: maxTokens ?? this.maxTokens,
       temperature: clearTemperature ? null : (temperature ?? this.temperature),
       reasoningEffort: reasoningEffort ?? this.reasoningEffort,
@@ -649,6 +690,24 @@ class ChatSessionItem {
     );
   }
 
+  static List<String> _parseStringList(dynamic raw) {
+    if (raw is List) {
+      return raw.map((e) => e.toString()).where((e) => e.isNotEmpty).toList();
+    }
+    if (raw is String && raw.trim().startsWith('[')) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is List) {
+          return decoded
+              .map((e) => e.toString())
+              .where((e) => e.isNotEmpty)
+              .toList();
+        }
+      } catch (_) {}
+    }
+    return const [];
+  }
+
   factory ChatSessionItem.fromJson(Map<String, dynamic> json) {
     final rawMsgs = json['messages'];
     final msgs = rawMsgs is List
@@ -657,6 +716,10 @@ class ChatSessionItem {
             .map((m) => ChatMessageItem.fromJson(Map<String, dynamic>.from(m)))
             .toList()
         : <ChatMessageItem>[];
+
+    final autoApprove = json['connector_auto_approve'] == true ||
+        json['connector_auto_approve'] == 1;
+    final rawApprovalMode = (json['connector_approval_mode'] ?? '').toString();
 
     return ChatSessionItem(
       id: (json['id'] ?? '').toString(),
@@ -671,6 +734,13 @@ class ChatSessionItem {
           ? 'agent'
           : (json['run_mode'] ?? 'agent').toString(),
       agentId: (json['agent_id'] ?? '').toString(),
+      skillIds: _parseStringList(json['skill_ids']),
+      mcpServerIds: _parseStringList(json['mcp_server_ids']),
+      knowledgeBaseIds: _parseStringList(json['knowledge_base_ids']),
+      connectorApprovalMode: rawApprovalMode.isNotEmpty
+          ? rawApprovalMode
+          : (autoApprove ? 'full_access' : 'ask'),
+      connectorAutoApprove: autoApprove,
       maxTokens: (json['max_tokens'] as num?)?.toInt() ?? 0,
       temperature: (json['temperature'] as num?)?.toDouble(),
       reasoningEffort: (json['reasoning_effort'] ?? '').toString(),

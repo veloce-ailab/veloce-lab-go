@@ -156,16 +156,25 @@ class _LeftWorkspaceDrawerState extends State<LeftWorkspaceDrawer> {
                                   ),
                                 ),
                                 const SizedBox(width: 6),
-                                Text(
-                                  inst.httpHealthy
-                                      ? 'PRoot 运行中 :${inst.config.port}'
-                                      : inst.serverStatus ==
-                                              ServerStatus.starting
-                                          ? 'PRoot 启动中...'
-                                          : 'PRoot 未运行',
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    color: Colors.white.withValues(alpha: 0.65),
+                                Expanded(
+                                  child: Text(
+                                    inst.isRemoteMode
+                                        ? (inst.httpHealthy
+                                            ? '远程实例 · 已连接'
+                                            : '远程实例 · 未连接')
+                                        : (inst.httpHealthy
+                                            ? 'PRoot 运行中 :${inst.config.port}'
+                                            : inst.serverStatus ==
+                                                    ServerStatus.starting
+                                                ? 'PRoot 启动中...'
+                                                : 'PRoot 未运行'),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color:
+                                          Colors.white.withValues(alpha: 0.65),
+                                    ),
                                   ),
                                 ),
                               ],
@@ -582,6 +591,43 @@ class _RightSessionInfoDrawerState extends State<RightSessionInfoDrawer> {
                                 ),
                               ),
                               IconButton(
+                                tooltip: '重命名会话',
+                                iconSize: 17,
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () async {
+                                  final ctrl = TextEditingController(
+                                      text: session.title);
+                                  final ok = await showDialog<bool>(
+                                    context: context,
+                                    builder: (ctx) => AlertDialog(
+                                      title: const Text('重命名会话'),
+                                      content: TextField(
+                                        controller: ctrl,
+                                        decoration: const InputDecoration(
+                                            labelText: '会话标题'),
+                                      ),
+                                      actions: [
+                                        TextButton(
+                                          onPressed: () =>
+                                              Navigator.of(ctx).pop(false),
+                                          child: const Text('取消'),
+                                        ),
+                                        FilledButton(
+                                          onPressed: () =>
+                                              Navigator.of(ctx).pop(true),
+                                          child: const Text('保存'),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                  if (ok == true) {
+                                    await chat.renameActiveSession(ctrl.text);
+                                  }
+                                  ctrl.dispose();
+                                },
+                                icon: const Icon(Icons.edit_outlined),
+                              ),
+                              IconButton(
                                 tooltip: 'AI 重生成标题',
                                 iconSize: 18,
                                 visualDensity: VisualDensity.compact,
@@ -759,7 +805,64 @@ class _RightSessionInfoDrawerState extends State<RightSessionInfoDrawer> {
                               }
                             },
                           ),
+                          const SizedBox(height: 10),
+                          DropdownButtonFormField<String>(
+                            initialValue: const ['ask', 'auto', 'full_access']
+                                    .contains(session.connectorApprovalMode)
+                                ? session.connectorApprovalMode
+                                : 'ask',
+                            decoration: const InputDecoration(
+                              labelText: '工具权限审批策略',
+                              isDense: true,
+                            ),
+                            items: const [
+                              DropdownMenuItem(
+                                  value: 'ask', child: Text('每次询问（推荐）')),
+                              DropdownMenuItem(
+                                  value: 'auto', child: Text('自动批准安全操作')),
+                              DropdownMenuItem(
+                                  value: 'full_access',
+                                  child: Text('完全自动允许 (Full Access)')),
+                            ],
+                            onChanged: (mode) {
+                              if (mode != null) {
+                                chat.updateActiveSessionSettings(
+                                  session.copyWith(
+                                    connectorApprovalMode: mode,
+                                    connectorAutoApprove: mode == 'full_access',
+                                  ),
+                                );
+                              }
+                            },
+                          ),
                           const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              const Text('Temperature',
+                                  style: TextStyle(fontSize: 12.5)),
+                              const Spacer(),
+                              Text(
+                                session.temperature == null
+                                    ? '默认'
+                                    : session.temperature!.toStringAsFixed(2),
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: Colors.white.withValues(alpha: 0.7),
+                                ),
+                              ),
+                            ],
+                          ),
+                          Slider(
+                            value: (session.temperature ?? 0.7).clamp(0.0, 2.0),
+                            min: 0.0,
+                            max: 2.0,
+                            divisions: 20,
+                            onChanged: (val) {
+                              chat.updateActiveSessionSettings(
+                                session.copyWith(temperature: val),
+                              );
+                            },
+                          ),
                           SwitchListTile(
                             contentPadding: EdgeInsets.zero,
                             dense: true,
@@ -775,6 +878,138 @@ class _RightSessionInfoDrawerState extends State<RightSessionInfoDrawer> {
                       ),
                     ),
                   ),
+
+                  if (chat.skills.isNotEmpty ||
+                      chat.mcpServers.isNotEmpty ||
+                      chat.knowledgeBases.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              '能力挂载 (Skills / MCP / 知识库)',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            if (chat.skills.isNotEmpty) ...[
+                              const SizedBox(height: 8),
+                              Text('Skills',
+                                  style: TextStyle(
+                                      fontSize: 11.5,
+                                      color:
+                                          Colors.white.withValues(alpha: 0.6))),
+                              const SizedBox(height: 4),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 4,
+                                children: chat.skills.map((s) {
+                                  final active =
+                                      session.skillIds.contains(s.id);
+                                  return FilterChip(
+                                    label: Text(s.name,
+                                        style: const TextStyle(fontSize: 11.5)),
+                                    selected: active,
+                                    onSelected: (v) {
+                                      final next =
+                                          List<String>.from(session.skillIds);
+                                      if (v) {
+                                        if (!next.contains(s.id)) {
+                                          next.add(s.id);
+                                        }
+                                      } else {
+                                        next.remove(s.id);
+                                      }
+                                      chat.updateActiveSessionSettings(
+                                        session.copyWith(skillIds: next),
+                                      );
+                                    },
+                                  );
+                                }).toList(),
+                              ),
+                            ],
+                            if (chat.mcpServers.isNotEmpty) ...[
+                              const SizedBox(height: 8),
+                              Text('MCP 服务器',
+                                  style: TextStyle(
+                                      fontSize: 11.5,
+                                      color:
+                                          Colors.white.withValues(alpha: 0.6))),
+                              const SizedBox(height: 4),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 4,
+                                children: chat.mcpServers.map((m) {
+                                  final active =
+                                      session.mcpServerIds.contains(m.id);
+                                  return FilterChip(
+                                    label: Text(m.name,
+                                        style: const TextStyle(fontSize: 11.5)),
+                                    selected: active,
+                                    onSelected: (v) {
+                                      final next = List<String>.from(
+                                          session.mcpServerIds);
+                                      if (v) {
+                                        if (!next.contains(m.id)) {
+                                          next.add(m.id);
+                                        }
+                                      } else {
+                                        next.remove(m.id);
+                                      }
+                                      chat.updateActiveSessionSettings(
+                                        session.copyWith(mcpServerIds: next),
+                                      );
+                                    },
+                                  );
+                                }).toList(),
+                              ),
+                            ],
+                            if (chat.knowledgeBases.isNotEmpty) ...[
+                              const SizedBox(height: 8),
+                              Text('知识库',
+                                  style: TextStyle(
+                                      fontSize: 11.5,
+                                      color:
+                                          Colors.white.withValues(alpha: 0.6))),
+                              const SizedBox(height: 4),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 4,
+                                children: chat.knowledgeBases.map((kb) {
+                                  final active =
+                                      session.knowledgeBaseIds.contains(kb.id);
+                                  return FilterChip(
+                                    label: Text(kb.name,
+                                        style: const TextStyle(fontSize: 11.5)),
+                                    selected: active,
+                                    onSelected: (v) {
+                                      final next = List<String>.from(
+                                          session.knowledgeBaseIds);
+                                      if (v) {
+                                        if (!next.contains(kb.id)) {
+                                          next.add(kb.id);
+                                        }
+                                      } else {
+                                        next.remove(kb.id);
+                                      }
+                                      chat.updateActiveSessionSettings(
+                                        session.copyWith(
+                                            knowledgeBaseIds: next),
+                                      );
+                                    },
+                                  );
+                                }).toList(),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 12),
 
                   // Session Operations
