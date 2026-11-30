@@ -1,0 +1,792 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+import '../models/chat_models.dart';
+import 'instance_controller.dart';
+import 'veloce_api_client.dart';
+
+class ChatController extends ChangeNotifier {
+  static const String defaultWorkspacePath = '/root/workspace';
+
+  final InstanceController instanceController;
+  late final VeloceApiClient _api;
+
+  List<ChannelCatalogItem> _catalog = const [];
+  List<WorkspaceItem> _workspaces = const [];
+  List<ChatSessionItem> _sessions = const [];
+  List<AgentItem> _agents = const [];
+
+  String _selectedWorkspaceId = ''; // '' means all workspaces
+  ChatSessionItem? _activeSession;
+  SessionUsageInfo _usage = const SessionUsageInfo();
+
+  int? _selectedChannelId;
+  String _selectedModel = '';
+
+  final List<UploadedFileItem> _pendingAttachments = [];
+  bool _isUploadingFile = false;
+
+  bool _isLoadingData = false;
+  bool _isLoadingSession = false;
+  bool _isStreaming = false;
+  bool _authRequired = false;
+  bool _hasInitialSynced = false;
+
+  String _activeRunId = '';
+  String _streamingContent = '';
+  String _streamingReasoning = '';
+  String _streamingStatus = '';
+  final List<String> _streamingTools = [];
+  final List<OperationRecordItem> _streamingOperations = [];
+  List<PendingApprovalTask> _pendingApprovals = const [];
+  final Set<String> _decidingApprovalIds = {};
+  String? _errorMessage;
+
+  StreamSubscription<ChatStreamEvent>? _streamSub;
+  Timer? _approvalPollTimer;
+
+  ChatController({required this.instanceController}) {
+    _api = VeloceApiClient(baseUrl: instanceController.serverUrl);
+    instanceController.addListener(_onInstanceChanged);
+  }
+
+  VeloceApiClient get api => _api;
+
+  List<ChannelCatalogItem> get catalog => _catalog;
+  List<WorkspaceItem> get workspaces => _workspaces;
+  List<ChatSessionItem> get sessions => _sessions;
+  List<AgentItem> get agents => _agents;
+
+  String get selectedWorkspaceId => _selectedWorkspaceId;
+  ChatSessionItem? get activeSession => _activeSession;
+  SessionUsageInfo get usage => _usage;
+
+  int? get selectedChannelId => _selectedChannelId;
+  String get selectedModel => _selectedModel;
+
+  List<UploadedFileItem> get pendingAttachments =>
+      List.unmodifiable(_pendingAttachments);
+  bool get isUploadingFile => _isUploadingFile;
+
+  bool get isLoadingData => _isLoadingData;
+  bool get isLoadingSession => _isLoadingSession;
+  bool get isStreaming => _isStreaming;
+  bool get authRequired => _authRequired;
+  String get streamingContent => _streamingContent;
+  String get streamingReasoning => _streamingReasoning;
+  String get streamingStatus => _streamingStatus;
+  List<String> get streamingTools => List.unmodifiable(_streamingTools);
+  List<OperationRecordItem> get streamingOperations =>
+      List.unmodifiable(_streamingOperations);
+  List<PendingApprovalTask> get pendingApprovals => _pendingApprovals;
+  bool isDecidingApproval(String taskId) =>
+      _decidingApprovalIds.contains(taskId);
+  String? get errorMessage => _errorMessage;
+
+  WorkspaceItem? get selectedWorkspace {
+    if (_selectedWorkspaceId.isEmpty) return null;
+    for (final w in _workspaces) {
+      if (w.id == _selectedWorkspaceId) return w;
+    }
+    return null;
+  }
+
+  String get effectiveWorkspacePath =>
+      selectedWorkspace?.path.isNotEmpty == true
+          ? selectedWorkspace!.path
+          : defaultWorkspacePath;
+
+  ChannelCatalogItem? get selectedChannel {
+    if (_selectedChannelId == null) return null;
+    for (final c in _catalog) {
+      if (c.id == _selectedChannelId) return c;
+    }
+    return null;
+  }
+
+  List<String> get availableModelsForSelectedChannel {
+    final ch = selectedChannel;
+    if (ch != null) return ch.models;
+    final set = <String>{};
+    for (final c in _catalog) {
+      set.addAll(c.models);
+    }
+    return set.toList()..sort();
+  }
+
+  List<ChatSessionItem> get filteredSessions {
+    if (_selectedWorkspaceId.isEmpty) return _sessions;
+    return _sessions
+        .where((s) =>
+            s.workspaceId == _selectedWorkspaceId ||
+            (s.workspaceId.isEmpty &&
+                selectedWorkspace?.path == defaultWorkspacePath))
+        .toList();
+  }
+
+  void _onInstanceChanged() {
+    if (_api.baseUrl != instanceController.serverUrl) {
+      _api.baseUrl = instanceController.serverUrl;
+    }
+    if (instanceController.httpHealthy &&
+        !_hasInitialSynced &&
+        !_isLoadingData) {
+      _hasInitialSynced = true;
+      unawaited(syncAll());
+    }
+    if (!instanceController.httpHealthy) {
+      _hasInitialSynced = false;
+    }
+  }
+
+  Future<bool> login(String username, String password) async {
+    try {
+      final ok = await _api.login(username, password);
+      if (ok) {
+        _authRequired = false;
+        _errorMessage = null;
+        notifyListeners();
+        await syncAll();
+      }
+      return ok;
+    } catch (e) {
+      _errorMessage = '登录失败: $e';
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<void> syncAll() async {
+    if (!instanceController.httpHealthy) return;
+    _isLoadingData = true;
+    _errorMessage = null;
+    notifyListeners();
+
+    try {
+      final results = await Future.wait([
+        _api.fetchCatalog().catchError((Object e) {
+          if (e is VeloceAuthRequiredException) throw e;
+          return <ChannelCatalogItem>[];
+        }),
+        _api.fetchWorkspaces().catchError((Object e) {
+          if (e is VeloceAuthRequiredException) throw e;
+          return <WorkspaceItem>[];
+        }),
+        _api.fetchSessions().catchError((Object e) {
+          if (e is VeloceAuthRequiredException) throw e;
+          return <ChatSessionItem>[];
+        }),
+        _api.fetchAgents().catchError((Object _) => <AgentItem>[]),
+      ]);
+
+      _catalog = results[0] as List<ChannelCatalogItem>;
+      _workspaces = results[1] as List<WorkspaceItem>;
+      _sessions = results[2] as List<ChatSessionItem>;
+      _agents = results[3] as List<AgentItem>;
+      _authRequired = false;
+
+      // Ensure default /root/workspace exists on first run
+      if (_workspaces.isEmpty) {
+        try {
+          final created = await _api.createWorkspace(
+            name: '默认工作区',
+            path: defaultWorkspacePath,
+            location: 'device',
+          );
+          _workspaces = [created];
+        } catch (_) {
+          // Fallback local representation if workspace plugin isn't enabled
+          _workspaces = const [
+            WorkspaceItem(
+              id: '',
+              name: '默认工作区',
+              path: defaultWorkspacePath,
+            ),
+          ];
+        }
+      }
+
+      if (_selectedWorkspaceId.isEmpty && _workspaces.isNotEmpty) {
+        final defaultWs = _workspaces.firstWhere(
+          (w) => w.path == defaultWorkspacePath,
+          orElse: () => _workspaces.first,
+        );
+        _selectedWorkspaceId = defaultWs.id;
+      }
+
+      // Initialize default channel & model if unset
+      if (_catalog.isNotEmpty) {
+        final hasChannel = _selectedChannelId != null &&
+            _catalog.any((c) => c.id == _selectedChannelId);
+        if (!hasChannel) {
+          final firstWithModels = _catalog.firstWhere(
+            (c) => c.models.isNotEmpty,
+            orElse: () => _catalog.first,
+          );
+          _selectedChannelId = firstWithModels.id;
+          if (_selectedModel.isEmpty && firstWithModels.models.isNotEmpty) {
+            _selectedModel = firstWithModels.models.first;
+          }
+        } else if (_selectedModel.isEmpty) {
+          final models = availableModelsForSelectedChannel;
+          if (models.isNotEmpty) _selectedModel = models.first;
+        }
+      }
+
+      // Auto-select latest session if none active
+      if (_activeSession == null && filteredSessions.isNotEmpty) {
+        await selectSession(filteredSessions.first.id);
+      } else if (_activeSession != null) {
+        await refreshActiveSession();
+      }
+    } on VeloceAuthRequiredException {
+      _authRequired = true;
+      _errorMessage = '该实例启用了登录认证，请先登录';
+    } catch (e) {
+      _errorMessage = '同步数据失败: $e';
+    } finally {
+      _isLoadingData = false;
+      notifyListeners();
+    }
+  }
+
+  void selectWorkspace(String workspaceId) {
+    _selectedWorkspaceId = workspaceId;
+    notifyListeners();
+  }
+
+  Future<WorkspaceItem?> createWorkspace(String name, String path) async {
+    try {
+      final ws = await _api.createWorkspace(
+        name: name.trim().isEmpty ? 'Workspace' : name.trim(),
+        path: path.trim().isEmpty ? defaultWorkspacePath : path.trim(),
+      );
+      _workspaces = [..._workspaces, ws];
+      _selectedWorkspaceId = ws.id;
+      notifyListeners();
+      return ws;
+    } catch (e) {
+      _errorMessage = '创建工作区失败: $e';
+      notifyListeners();
+      return null;
+    }
+  }
+
+  Future<void> deleteWorkspace(String workspaceId) async {
+    try {
+      await _api.deleteWorkspace(workspaceId);
+      _workspaces = _workspaces.where((w) => w.id != workspaceId).toList();
+      if (_selectedWorkspaceId == workspaceId) {
+        _selectedWorkspaceId =
+            _workspaces.isNotEmpty ? _workspaces.first.id : '';
+      }
+      await syncAll();
+    } catch (e) {
+      _errorMessage = '删除工作区失败: $e';
+      notifyListeners();
+    }
+  }
+
+  Future<void> selectSession(String sessionId) async {
+    _isLoadingSession = true;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      final detail = await _api.getSession(sessionId);
+      _activeSession = detail;
+      if (detail.userChannelId != null && detail.userChannelId! > 0) {
+        _selectedChannelId = detail.userChannelId;
+      }
+      if (detail.modelName.isNotEmpty) {
+        _selectedModel = detail.modelName;
+      }
+      _usage = await _api
+          .fetchSessionUsage(sessionId)
+          .catchError((_) => const SessionUsageInfo());
+    } catch (e) {
+      _errorMessage = '加载会话失败: $e';
+    } finally {
+      _isLoadingSession = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> refreshActiveSession() async {
+    final id = _activeSession?.id;
+    if (id == null || id.isEmpty) return;
+    try {
+      final detail = await _api.getSession(id);
+      _activeSession = detail;
+      _usage = await _api
+          .fetchSessionUsage(id)
+          .catchError((_) => const SessionUsageInfo());
+      final sessions = await _api.fetchSessions().catchError((_) => _sessions);
+      _sessions = sessions;
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  Future<ChatSessionItem?> createNewSession({String? title}) async {
+    try {
+      final created = await _api.createSession(
+        title: title ?? '新会话',
+        modelName: _selectedModel,
+        userChannelId: _selectedChannelId,
+        workspaceId: _selectedWorkspaceId,
+        workspacePath: effectiveWorkspacePath,
+      );
+      _sessions = [created, ..._sessions];
+      _activeSession = created;
+      _usage = const SessionUsageInfo();
+      _pendingAttachments.clear();
+      notifyListeners();
+      return created;
+    } catch (e) {
+      _errorMessage = '创建会话失败: $e';
+      notifyListeners();
+      return null;
+    }
+  }
+
+  Future<void> deleteSession(String sessionId) async {
+    try {
+      await _api.deleteSession(sessionId);
+      _sessions = _sessions.where((s) => s.id != sessionId).toList();
+      if (_activeSession?.id == sessionId) {
+        _activeSession = null;
+        _usage = const SessionUsageInfo();
+        if (filteredSessions.isNotEmpty) {
+          await selectSession(filteredSessions.first.id);
+        }
+      }
+      notifyListeners();
+    } catch (e) {
+      _errorMessage = '删除会话失败: $e';
+      notifyListeners();
+    }
+  }
+
+  Future<void> clearActiveSessionMessages() async {
+    final id = _activeSession?.id;
+    if (id == null) return;
+    try {
+      await _api.clearSessionMessages(id);
+      _activeSession = _activeSession!.copyWith(messages: const []);
+      _usage = const SessionUsageInfo();
+      notifyListeners();
+    } catch (e) {
+      _errorMessage = '清空消息失败: $e';
+      notifyListeners();
+    }
+  }
+
+  Future<bool> compactActiveSession() async {
+    final id = _activeSession?.id;
+    if (id == null) return false;
+    try {
+      await _api.compactSession(id);
+      await refreshActiveSession();
+      return true;
+    } catch (e) {
+      _errorMessage = '压缩上下文失败: $e';
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<void> regenerateActiveTitle() async {
+    final id = _activeSession?.id;
+    if (id == null) return;
+    try {
+      final title = await _api.regenerateTitle(id);
+      if (title != null && title.trim().isNotEmpty && _activeSession != null) {
+        _activeSession = _activeSession!.copyWith(title: title.trim());
+        _sessions = _sessions
+            .map((s) => s.id == id ? s.copyWith(title: title.trim()) : s)
+            .toList();
+        notifyListeners();
+      }
+    } catch (e) {
+      _errorMessage = '重生成标题失败: $e';
+      notifyListeners();
+    }
+  }
+
+  Future<void> updateActiveSessionSettings(ChatSessionItem updated) async {
+    try {
+      final saved = await _api.saveSessionSnapshot(updated);
+      _activeSession = saved.copyWith(messages: _activeSession?.messages);
+      _sessions = _sessions
+          .map((s) => s.id == saved.id ? saved : s)
+          .toList();
+      notifyListeners();
+    } catch (e) {
+      _errorMessage = '保存会话设置失败: $e';
+      notifyListeners();
+    }
+  }
+
+  Future<void> bindActiveSessionWorkspace(String workspaceId) async {
+    final id = _activeSession?.id;
+    if (id == null) return;
+    try {
+      final saved = await _api.bindSessionWorkspace(id, workspaceId);
+      _activeSession = saved.copyWith(messages: _activeSession?.messages);
+      _sessions = _sessions.map((s) => s.id == id ? saved : s).toList();
+      notifyListeners();
+    } catch (e) {
+      _errorMessage = '切换会话工作区失败: $e';
+      notifyListeners();
+    }
+  }
+
+  void setChannelAndModel({int? channelId, String? model}) {
+    if (channelId != null) {
+      _selectedChannelId = channelId;
+      final ch = selectedChannel;
+      if (model == null &&
+          ch != null &&
+          ch.models.isNotEmpty &&
+          !ch.models.contains(_selectedModel)) {
+        _selectedModel = ch.models.first;
+      }
+    }
+    if (model != null) {
+      _selectedModel = model;
+    }
+    if (_activeSession != null) {
+      final updated = _activeSession!.copyWith(
+        userChannelId: _selectedChannelId,
+        modelName: _selectedModel,
+      );
+      _activeSession = updated;
+      unawaited(updateActiveSessionSettings(updated));
+    }
+    notifyListeners();
+  }
+
+  Future<bool> attachFile({
+    required String name,
+    required Uint8List bytes,
+    required String mimeType,
+  }) async {
+    _isUploadingFile = true;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      final uploaded = await _api.uploadFile(
+        name: name,
+        bytes: bytes,
+        mimeType: mimeType,
+      );
+      _pendingAttachments.add(uploaded);
+      return true;
+    } catch (e) {
+      _errorMessage = '上传文件失败: $e';
+      return false;
+    } finally {
+      _isUploadingFile = false;
+      notifyListeners();
+    }
+  }
+
+  void removeAttachment(String fileId) {
+    _pendingAttachments.removeWhere((f) => f.id == fileId);
+    notifyListeners();
+  }
+
+  Future<void> sendMessage(String rawText) async {
+    final text = rawText.trim();
+    if (text.isEmpty && _pendingAttachments.isEmpty) return;
+    if (_isStreaming) return;
+    if (!instanceController.httpHealthy) {
+      _errorMessage = 'Veloce Lab 服务未就绪，请先启动本地 PRoot 实例';
+      notifyListeners();
+      return;
+    }
+    if (_selectedModel.isEmpty) {
+      _errorMessage = '请先在底部选择一个渠道和模型（若无渠道，可先点右上角 Web 图标添加渠道）';
+      notifyListeners();
+      return;
+    }
+
+    _errorMessage = null;
+    var session = _activeSession;
+    if (session == null) {
+      session = await createNewSession(
+        title: text.isNotEmpty
+            ? (text.length > 24 ? '${text.substring(0, 24)}…' : text)
+            : _pendingAttachments.first.name,
+      );
+      if (session == null) return;
+    }
+
+    // Build prompt content with uploaded file references/extracts
+    final attachments = List<UploadedFileItem>.from(_pendingAttachments);
+    _pendingAttachments.clear();
+
+    final contentBuf = StringBuffer();
+    if (attachments.isNotEmpty) {
+      for (final f in attachments) {
+        contentBuf.writeln('[附件: ${f.name} (id=${f.id}, ${f.mimeType})]');
+        if (f.extractedText.isNotEmpty) {
+          final snippet = f.extractedText.length > 12000
+              ? '${f.extractedText.substring(0, 12000)}\n...(已截断)'
+              : f.extractedText;
+          contentBuf.writeln('```');
+          contentBuf.writeln(snippet);
+          contentBuf.writeln('```');
+        }
+      }
+      if (text.isNotEmpty) contentBuf.writeln();
+    }
+    contentBuf.write(text);
+
+    final displayBuf = StringBuffer();
+    if (attachments.isNotEmpty) {
+      displayBuf.writeln(
+        attachments.map((f) => '📎 ${f.name}').join('  '),
+      );
+    }
+    if (text.isNotEmpty) displayBuf.write(text);
+
+    final userMsg = ChatMessageItem(
+      id: 'local_${DateTime.now().microsecondsSinceEpoch}',
+      role: 'user',
+      content: contentBuf.toString(),
+      displayContent: displayBuf.toString(),
+      createdAt: DateTime.now().toIso8601String(),
+    );
+
+    final historyMessages = [...session.messages, userMsg];
+    _activeSession = session.copyWith(messages: historyMessages);
+
+    _isStreaming = true;
+    _activeRunId = '';
+    _streamingContent = '';
+    _streamingReasoning = '';
+    _streamingStatus = '正在连接模型...';
+    _streamingTools.clear();
+    _streamingOperations.clear();
+    _pendingApprovals = const [];
+    notifyListeners();
+
+    final apiMessages = historyMessages
+        .where((m) => m.role == 'user' || m.role == 'assistant')
+        .map((m) => {
+              'role': m.role,
+              'content': m.content,
+              if (m.displayContent != null) 'display_content': m.displayContent,
+            })
+        .toList();
+
+    final stream = _api.streamCompletion(
+      sessionId: session.id,
+      model: _selectedModel,
+      channelId: _selectedChannelId,
+      messages: apiMessages,
+      workspaceId: session.workspaceId.isNotEmpty
+          ? session.workspaceId
+          : _selectedWorkspaceId,
+      workspacePath: session.workspacePath.isNotEmpty
+          ? session.workspacePath
+          : effectiveWorkspacePath,
+      runMode: session.runMode,
+      agentId: session.agentId,
+      maxTokens: session.maxTokens > 0 ? session.maxTokens : null,
+      temperature: session.temperature,
+      reasoningEffort: session.reasoningEffort,
+      autoCompressContext: session.autoCompressContext,
+    );
+
+    final completer = Completer<void>();
+    _streamSub = stream.listen(
+      (event) {
+        final type = event.type;
+        final p = event.payload;
+        if (p['run_id'] != null) {
+          final nextRunId = p['run_id'].toString();
+          if (nextRunId.isNotEmpty && nextRunId != _activeRunId) {
+            _activeRunId = nextRunId;
+            _startApprovalPolling();
+          }
+        }
+        if (type == 'status') {
+          final msg = (p['message'] ?? '').toString();
+          _streamingStatus = _friendlyStatus(msg);
+        } else if (type == 'text') {
+          final delta = (p['delta'] ?? p['text'] ?? '').toString();
+          _streamingContent += delta;
+        } else if (type == 'reasoning' || type == 'thinking') {
+          final delta = (p['delta'] ?? p['text'] ?? '').toString();
+          _streamingReasoning += delta;
+          _upsertStreamingOperation(
+            OperationRecordItem(
+              id: 'live_reasoning',
+              type: 'reasoning',
+              status: 'running',
+              title: '思考过程',
+              outputText: _streamingReasoning,
+            ),
+          );
+        } else if (type == 'operation') {
+          final op = OperationRecordItem.fromOperationJson(p);
+          _upsertStreamingOperation(op);
+          if (op.isPendingApproval) {
+            _streamingStatus = '等待权限审批...';
+            unawaited(_pollPendingApprovalsOnce());
+          }
+        } else if (type == 'tool_call' || type == 'tool_start') {
+          final op = OperationRecordItem.fromToolCallJson(p);
+          _upsertStreamingOperation(op);
+          if (op.toolName.isNotEmpty && !_streamingTools.contains(op.toolName)) {
+            _streamingTools.add(op.toolName);
+          }
+          if (op.isPendingApproval) {
+            _streamingStatus = '等待权限审批...';
+            unawaited(_pollPendingApprovalsOnce());
+          }
+        } else if (type == 'error') {
+          _errorMessage = (p['error'] ?? p['message'] ?? '生成出错').toString();
+        } else if (type == 'done' || type == 'complete') {
+          final finalContent = (p['content'] ?? '').toString();
+          if (_streamingContent.isEmpty && finalContent.isNotEmpty) {
+            _streamingContent = finalContent;
+          }
+        }
+        notifyListeners();
+      },
+      onError: (Object err) {
+        _errorMessage = err.toString();
+        if (!completer.isCompleted) completer.complete();
+      },
+      onDone: () {
+        if (!completer.isCompleted) completer.complete();
+      },
+      cancelOnError: true,
+    );
+
+    await completer.future;
+    await _finishStreaming();
+  }
+
+  String _friendlyStatus(String raw) {
+    if (raw == 'loading_tools') return '正在加载工具...';
+    if (raw == 'stream_started' || raw == 'assistant_started') return '正在生成...';
+    if (raw == 'model_round') return '正在继续执行下一轮推理...';
+    if (raw.startsWith('retrying:')) return '请求重试中 (${raw.substring(9)})...';
+    return raw.isEmpty ? '正在执行...' : raw;
+  }
+
+  void _upsertStreamingOperation(OperationRecordItem incoming) {
+    final idx = _streamingOperations.indexWhere((e) => e.id == incoming.id);
+    if (idx < 0) {
+      _streamingOperations.add(incoming);
+    } else {
+      _streamingOperations[idx] = _streamingOperations[idx].mergeWith(incoming);
+    }
+  }
+
+  void _startApprovalPolling() {
+    _stopApprovalPolling();
+    if (_activeRunId.isEmpty) return;
+    unawaited(_pollPendingApprovalsOnce());
+    _approvalPollTimer = Timer.periodic(
+      const Duration(milliseconds: 1200),
+      (_) => unawaited(_pollPendingApprovalsOnce()),
+    );
+  }
+
+  void _stopApprovalPolling() {
+    _approvalPollTimer?.cancel();
+    _approvalPollTimer = null;
+  }
+
+  Future<void> _pollPendingApprovalsOnce() async {
+    if (_activeRunId.isEmpty || !_isStreaming) return;
+    try {
+      final list = await _api.fetchPendingApprovals(_activeRunId);
+      final changed = list.length != _pendingApprovals.length ||
+          list.any((item) => !_pendingApprovals.any((p) => p.id == item.id));
+      if (changed) {
+        _pendingApprovals = list;
+        notifyListeners();
+      }
+    } catch (_) {}
+  }
+
+  Future<void> decideApproval(String taskId, {required bool approved}) async {
+    if (_decidingApprovalIds.contains(taskId)) return;
+    _decidingApprovalIds.add(taskId);
+    notifyListeners();
+    try {
+      await _api.decideApproval(taskId, approved: approved);
+      _pendingApprovals =
+          _pendingApprovals.where((t) => t.id != taskId).toList();
+    } catch (e) {
+      _errorMessage = '提交审批决定失败: $e';
+    } finally {
+      _decidingApprovalIds.remove(taskId);
+      notifyListeners();
+    }
+  }
+
+  Future<void> stopGeneration() async {
+    final runId = _activeRunId;
+    _stopApprovalPolling();
+    await _streamSub?.cancel();
+    _streamSub = null;
+    if (runId.isNotEmpty) {
+      unawaited(_api.stopRun(runId).catchError((_) {}));
+    }
+    await _finishStreaming();
+  }
+
+  Future<void> _finishStreaming() async {
+    _stopApprovalPolling();
+    if (_streamingContent.isNotEmpty ||
+        _streamingReasoning.isNotEmpty ||
+        _streamingOperations.isNotEmpty) {
+      final assistantMsg = ChatMessageItem(
+        id: 'local_asst_${DateTime.now().microsecondsSinceEpoch}',
+        role: 'assistant',
+        content: _streamingContent,
+        reasoning: _streamingReasoning,
+        toolSummaries: List<String>.from(_streamingTools),
+        operations: List<OperationRecordItem>.from(_streamingOperations),
+        createdAt: DateTime.now().toIso8601String(),
+      );
+      if (_activeSession != null) {
+        _activeSession = _activeSession!.copyWith(
+          messages: [..._activeSession!.messages, assistantMsg],
+        );
+      }
+    }
+    _isStreaming = false;
+    _activeRunId = '';
+    _streamingContent = '';
+    _streamingReasoning = '';
+    _streamingStatus = '';
+    _streamingTools.clear();
+    _streamingOperations.clear();
+    _pendingApprovals = const [];
+    notifyListeners();
+
+    await refreshActiveSession();
+  }
+
+  void clearError() {
+    _errorMessage = null;
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _stopApprovalPolling();
+    _streamSub?.cancel();
+    instanceController.removeListener(_onInstanceChanged);
+    _api.dispose();
+    super.dispose();
+  }
+}

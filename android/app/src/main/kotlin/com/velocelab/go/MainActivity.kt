@@ -431,7 +431,7 @@ class MainActivity : FlutterActivity() {
                 )
                 pb.redirectErrorStream(true)
                 val proc = pb.start()
-                BufferedReader(InputStreamReader(proc.inputStream)).use { reader ->
+                BufferedReader(InputStreamReader(proc.inputStream, Charsets.UTF_8)).use { reader ->
                     var line: String? = reader.readLine()
                     while (line != null) {
                         outputBuffer.append(line).append('\n')

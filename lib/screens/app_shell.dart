@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../models/instance_state.dart';
+import '../services/chat_controller.dart';
 import '../services/instance_controller.dart';
-import '../theme/app_theme.dart';
+import 'chat_home_screen.dart';
 import 'home_screen.dart';
 import 'settings_screen.dart';
 import 'setup_screen.dart';
@@ -11,10 +12,12 @@ import 'workspace_webview_screen.dart';
 
 class AppShell extends StatefulWidget {
   final InstanceController controller;
+  final ChatController chatController;
 
   const AppShell({
     super.key,
     required this.controller,
+    required this.chatController,
   });
 
   @override
@@ -25,7 +28,7 @@ class _AppShellState extends State<AppShell> {
   final GlobalKey<WorkspaceWebViewScreenState> _workspaceKey =
       GlobalKey<WorkspaceWebViewScreenState>();
 
-  int _tabIndex = 0; // 0: Home, 1: Workspace (WebView), 2: Terminal, 3: Settings
+  bool _showingWebUi = false;
   bool _forceShowSetup = false;
   bool _dismissedInitialSetup = false;
 
@@ -33,18 +36,83 @@ class _AppShellState extends State<AppShell> {
   void initState() {
     super.initState();
     widget.controller.onWorkspaceReady = () {
-      if (mounted && widget.controller.config.autoOpenWorkspace) {
-        setState(() => _tabIndex = 1);
-        _workspaceKey.currentState?.loadHomeUrl();
+      if (mounted) {
+        widget.chatController.syncAll();
       }
     };
   }
 
-  void _goToTab(int index) {
+  void _openWebUi() {
     setState(() {
-      _tabIndex = index;
+      _showingWebUi = true;
       _forceShowSetup = false;
     });
+    _workspaceKey.currentState?.loadHomeUrl();
+  }
+
+  void _returnToChatHome() {
+    setState(() {
+      _showingWebUi = false;
+      _forceShowSetup = false;
+    });
+    widget.chatController.syncAll();
+  }
+
+  void _openSettingsPage() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (ctx) => SettingsScreen(
+          controller: widget.controller,
+          chatController: widget.chatController,
+          onOpenTerminal: () {
+            Navigator.of(ctx).pop();
+            _openTerminalPage();
+          },
+          onEnvironmentReset: () {
+            Navigator.of(ctx).popUntil((r) => r.isFirst);
+            setState(() {
+              _dismissedInitialSetup = false;
+              _forceShowSetup = true;
+              _showingWebUi = false;
+            });
+          },
+        ),
+      ),
+    );
+  }
+
+  void _openTerminalPage() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => TerminalScreen(controller: widget.controller),
+      ),
+    );
+  }
+
+  void _openInstanceMonitorPage() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (ctx) => HomeScreen(
+          controller: widget.controller,
+          onOpenWorkspace: () {
+            Navigator.of(ctx).pop();
+            _openWebUi();
+          },
+          onOpenTerminal: () {
+            Navigator.of(ctx).pop();
+            _openTerminalPage();
+          },
+          onOpenSettings: () {
+            Navigator.of(ctx).pop();
+            _openSettingsPage();
+          },
+          onOpenSetup: () {
+            Navigator.of(ctx).pop();
+            setState(() => _forceShowSetup = true);
+          },
+        ),
+      ),
+    );
   }
 
   @override
@@ -79,84 +147,32 @@ class _AppShellState extends State<AppShell> {
               setState(() {
                 _forceShowSetup = false;
                 _dismissedInitialSetup = true;
-                _tabIndex = ctrl.snapshot.isFullyInstalled ? 1 : 0;
+                _showingWebUi = false;
               });
             },
           );
         }
 
-        final inWorkspace = _tabIndex == 1;
-
-        return Scaffold(
-          body: IndexedStack(
-            index: _tabIndex,
-            children: [
-              HomeScreen(
-                controller: ctrl,
-                onOpenWorkspace: () {
-                  _goToTab(1);
-                  _workspaceKey.currentState?.loadHomeUrl();
-                },
-                onOpenTerminal: () => _goToTab(2),
-                onOpenSettings: () => _goToTab(3),
-                onOpenSetup: () => setState(() => _forceShowSetup = true),
-              ),
-              WorkspaceWebViewScreen(
-                key: _workspaceKey,
-                controller: ctrl,
-                onReturnHome: () => _goToTab(0),
-                onOpenTerminal: () => _goToTab(2),
-              ),
-              TerminalScreen(controller: ctrl),
-              SettingsScreen(
-                controller: ctrl,
-                onOpenTerminal: () => _goToTab(2),
-                onEnvironmentReset: () {
-                  setState(() {
-                    _dismissedInitialSetup = false;
-                    _forceShowSetup = true;
-                    _tabIndex = 0;
-                  });
-                },
-              ),
-            ],
-          ),
-          // Hide bottom NavigationBar while inside the WebView workspace so Veloce Lab
-          // gets maximum screen real estate; users return to Home anytime via the top bar / floating pill.
-          bottomNavigationBar: inWorkspace
-              ? null
-              : NavigationBar(
-                  selectedIndex: _tabIndex,
-                  onDestinationSelected: _goToTab,
-                  destinations: [
-                    const NavigationDestination(
-                      icon: Icon(Icons.dashboard_outlined),
-                      selectedIcon: Icon(Icons.dashboard_rounded),
-                      label: '主页',
-                    ),
-                    NavigationDestination(
-                      icon: Badge(
-                        smallSize: 8,
-                        backgroundColor: ctrl.httpHealthy
-                            ? AppTheme.successGreen
-                            : Colors.transparent,
-                        child: const Icon(Icons.web_outlined),
-                      ),
-                      selectedIcon: const Icon(Icons.web_rounded),
-                      label: '工作台',
-                    ),
-                    const NavigationDestination(
-                      icon: Icon(Icons.terminal_outlined),
-                      selectedIcon: Icon(Icons.terminal_rounded),
-                      label: '终端',
-                    ),
-                    const NavigationDestination(
-                      icon: Icon(Icons.settings_outlined),
-                      selectedIcon: Icon(Icons.settings_rounded),
-                      label: '设置',
-                    ),
-                  ],
-                ),
+        // IndexedStack keeps both the native Flutter Chat UI and the WebView
+        // warm simultaneously so switching to Web plugins and back is instant.
+        return IndexedStack(
+          index: _showingWebUi ? 1 : 0,
+          children: [
+            ChatHomeScreen(
+              chatController: widget.chatController,
+              instanceController: ctrl,
+              onOpenWebUi: _openWebUi,
+              onOpenSettings: _openSettingsPage,
+              onOpenInstanceMonitor: _openInstanceMonitorPage,
+              onOpenTerminal: _openTerminalPage,
+            ),
+            WorkspaceWebViewScreen(
+              key: _workspaceKey,
+              controller: ctrl,
+              onReturnHome: _returnToChatHome,
+              onOpenTerminal: _openTerminalPage,
+            ),
+          ],
         );
       },
     );

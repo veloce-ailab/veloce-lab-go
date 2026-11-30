@@ -375,6 +375,7 @@ class ProotEnvironment(private val context: Context) {
         applyMode(rootfsTmp, 0b111_111_111)
         File(rootfsDir, "opt").mkdirs()
         File(rootfsDir, "root").mkdirs()
+        File(rootfsDir, "root/workspace").mkdirs()
         File(rootfsDir, "usr/local/bin").mkdirs()
 
         configureAptSources(config)
@@ -566,6 +567,7 @@ class ProotEnvironment(private val context: Context) {
             MODE="${'$'}{2:-${config.runMode}}"
             TARGET="/opt/veloce-lab"
 
+            mkdir -p /root/workspace
             cd "${'$'}{TARGET}"
 
             if [ -f yumeri.json ]; then

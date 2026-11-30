@@ -2,17 +2,22 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
+import '../services/chat_controller.dart';
 import '../services/instance_controller.dart';
 import '../theme/app_theme.dart';
+import 'settings_agents_tab.dart';
+import 'settings_channels_tab.dart';
 
 class SettingsScreen extends StatefulWidget {
   final InstanceController controller;
+  final ChatController chatController;
   final VoidCallback onEnvironmentReset;
   final VoidCallback onOpenTerminal;
 
   const SettingsScreen({
     super.key,
     required this.controller,
+    required this.chatController,
     required this.onEnvironmentReset,
     required this.onOpenTerminal,
   });
@@ -66,7 +71,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final initial = await widget.controller.readYumeriConfig();
     if (!mounted) return;
     final editorCtrl = TextEditingController(
-      text: initial.isEmpty ? '{\n  "core": {\n    "port": 3000\n  }\n}' : initial,
+      text: initial.isEmpty
+          ? '{\n  "core": {\n    "port": 3000\n  }\n}'
+          : initial,
     );
 
     await showModalBottomSheet<void>(
@@ -122,6 +129,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             .writeYumeriConfig(editorCtrl.text);
                         if (ctx.mounted) {
                           Navigator.of(ctx).pop();
+                        }
+                        if (mounted) {
                           ScaffoldMessenger.of(context).showSnackBar(
                             const SnackBar(
                               content: Text('yumeri.json 已保存，重启实例生效'),
@@ -185,275 +194,322 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
+  Widget _buildInstanceTab() {
     return ListenableBuilder(
       listenable: widget.controller,
       builder: (context, _) {
         final cfg = widget.controller.config;
         final snap = widget.controller.snapshot;
 
-        return Scaffold(
-          appBar: AppBar(title: const Text('实例与环境设置')),
-          body: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
-            children: [
-              Card(
-                child: Column(
-                  children: [
-                    ListTile(
-                      leading: Icon(
-                        snap.ignoringBatteryOptimizations
-                            ? Icons.battery_saver_rounded
-                            : Icons.battery_alert_rounded,
-                        color: snap.ignoringBatteryOptimizations
-                            ? AppTheme.successGreen
-                            : AppTheme.warningAmber,
-                      ),
-                      title: const Text('后台保活 · 忽略电池优化'),
-                      subtitle: Text(
-                        snap.ignoringBatteryOptimizations
-                            ? '已加入电池优化白名单，切后台/锁屏后不易被系统杀死'
-                            : '未开启（建议点击开启，防止后台运行 PRoot 时被系统休眠回收）',
-                      ),
-                      trailing: snap.ignoringBatteryOptimizations
-                          ? const Icon(Icons.check_circle_rounded,
-                              color: AppTheme.successGreen)
-                          : TextButton(
-                              onPressed: widget
-                                  .controller.requestIgnoreBatteryOptimizations,
-                              child: const Text('去开启'),
-                            ),
-                      onTap: widget.controller.requestIgnoreBatteryOptimizations,
+        return ListView(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+          children: [
+            const _SectionHeader(title: '后台运行保活'),
+            Card(
+              child: Column(
+                children: [
+                  ListTile(
+                    leading: Icon(
+                      snap.ignoringBatteryOptimizations
+                          ? Icons.battery_saver_rounded
+                          : Icons.battery_alert_rounded,
+                      color: snap.ignoringBatteryOptimizations
+                          ? AppTheme.successGreen
+                          : AppTheme.warningAmber,
                     ),
-                    const Divider(height: 1),
-                    ListTile(
-                      leading: Icon(
-                        snap.notificationsEnabled
-                            ? Icons.notifications_active_rounded
-                            : Icons.notifications_off_rounded,
-                        color: snap.notificationsEnabled
-                            ? AppTheme.successGreen
-                            : AppTheme.warningAmber,
-                      ),
-                      title: const Text('常驻运行通知'),
-                      subtitle: Text(
-                        snap.notificationsEnabled
-                            ? '通知权限已开启，服务运行/初始化/构建期间将常驻前台通知保活'
-                            : '通知权限被关闭，建议开启以显示运行状态并增强保活',
-                      ),
-                      trailing: const Icon(Icons.chevron_right_rounded),
-                      onTap: widget.controller.openNotificationSettings,
+                    title: const Text('忽略电池优化'),
+                    subtitle: Text(
+                      snap.ignoringBatteryOptimizations
+                          ? '已加入白名单，切后台/锁屏后不易被系统杀死'
+                          : '未开启（建议点击开启，防止后台运行 PRoot 时被系统休眠回收）',
                     ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 14),
-
-              Card(
-                child: Column(
-                  children: [
-                    SwitchListTile(
-                      title: const Text('启动应用时自动启动服务端'),
-                      subtitle: const Text('每次打开 Veloce Lab Go 自动拉起 PRoot 后端'),
-                      value: cfg.autoStart,
-                      onChanged: (v) => widget.controller
-                          .updateConfig(cfg.copyWith(autoStart: v)),
-                    ),
-                    const Divider(height: 1),
-                    SwitchListTile(
-                      title: const Text('服务就绪后自动进入工作台'),
-                      subtitle: const Text('端口健康检查通过后自动切换到 WebView'),
-                      value: cfg.autoOpenWorkspace,
-                      onChanged: (v) => widget.controller
-                          .updateConfig(cfg.copyWith(autoOpenWorkspace: v)),
-                    ),
-                    const Divider(height: 1),
-                    SwitchListTile(
-                      title: const Text('挂载手机存储 (/sdcard)'),
-                      subtitle: const Text('允许 PRoot 环境内访问 /sdcard（重启生效）'),
-                      value: cfg.bindSdcard,
-                      onChanged: (v) => widget.controller
-                          .updateConfig(cfg.copyWith(bindSdcard: v)),
-                    ),
-                    const Divider(height: 1),
-                    SwitchListTile(
-                      title: const Text('使用国内镜像源'),
-                      subtitle: const Text('TUNA Ubuntu + npmmirror'),
-                      value: cfg.useChinaMirror,
-                      onChanged: (v) => widget.controller
-                          .updateConfig(cfg.copyWith(useChinaMirror: v)),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 14),
-
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        '服务端参数',
-                        style: TextStyle(
-                            fontSize: 15, fontWeight: FontWeight.w600),
-                      ),
-                      const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: _portCtrl,
-                              keyboardType: TextInputType.number,
-                              decoration: const InputDecoration(
-                                labelText: '监听端口',
-                              ),
-                            ),
+                    trailing: snap.ignoringBatteryOptimizations
+                        ? const Icon(Icons.check_circle_rounded,
+                            color: AppTheme.successGreen)
+                        : TextButton(
+                            onPressed: widget
+                                .controller.requestIgnoreBatteryOptimizations,
+                            child: const Text('去开启'),
                           ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: DropdownButtonFormField<String>(
-                              initialValue: cfg.runMode,
-                              decoration: const InputDecoration(
-                                labelText: '运行模式',
-                              ),
-                              items: const [
-                                DropdownMenuItem(
-                                    value: 'dev',
-                                    child: Text('Dev (yarn dev，推荐)')),
-                                DropdownMenuItem(
-                                    value: 'prod',
-                                    child: Text('Prod (yarn start)')),
-                              ],
-                              onChanged: (v) {
-                                if (v != null) {
-                                  widget.controller
-                                      .updateConfig(cfg.copyWith(runMode: v));
-                                }
-                              },
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: _repoCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Git 仓库地址',
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      TextField(
-                        controller: _branchCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Git 分支',
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: FilledButton.icon(
-                          onPressed: _saveBasicSettings,
-                          icon: const Icon(Icons.save_rounded, size: 18),
-                          label: const Text('保存参数'),
-                        ),
-                      ),
-                    ],
+                    onTap: widget.controller.requestIgnoreBatteryOptimizations,
                   ),
-                ),
+                  const Divider(height: 1),
+                  ListTile(
+                    leading: Icon(
+                      snap.notificationsEnabled
+                          ? Icons.notifications_active_rounded
+                          : Icons.notifications_off_rounded,
+                      color: snap.notificationsEnabled
+                          ? AppTheme.successGreen
+                          : AppTheme.warningAmber,
+                    ),
+                    title: const Text('常驻运行通知'),
+                    subtitle: Text(
+                      snap.notificationsEnabled
+                          ? '通知权限已开启，服务运行/初始化/构建期间将常驻前台通知保活'
+                          : '通知权限被关闭，建议开启以显示运行状态并增强保活',
+                    ),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: widget.controller.openNotificationSettings,
+                  ),
+                ],
               ),
-              const SizedBox(height: 14),
+            ),
 
-              Card(
+            const _SectionHeader(title: '启动与环境选项'),
+            Card(
+              child: Column(
+                children: [
+                  SwitchListTile(
+                    title: const Text('启动应用时自动启动服务端'),
+                    subtitle: const Text('每次打开 Veloce Lab Go 自动拉起 PRoot 后端'),
+                    value: cfg.autoStart,
+                    onChanged: (v) => widget.controller
+                        .updateConfig(cfg.copyWith(autoStart: v)),
+                  ),
+                  const Divider(height: 1),
+                  SwitchListTile(
+                    title: const Text('挂载手机存储 (/sdcard)'),
+                    subtitle: const Text('允许 PRoot 环境内访问 /sdcard（重启生效）'),
+                    value: cfg.bindSdcard,
+                    onChanged: (v) => widget.controller
+                        .updateConfig(cfg.copyWith(bindSdcard: v)),
+                  ),
+                  const Divider(height: 1),
+                  SwitchListTile(
+                    title: const Text('使用国内镜像源'),
+                    subtitle: const Text('TUNA Ubuntu + npmmirror'),
+                    value: cfg.useChinaMirror,
+                    onChanged: (v) => widget.controller
+                        .updateConfig(cfg.copyWith(useChinaMirror: v)),
+                  ),
+                ],
+              ),
+            ),
+
+            const _SectionHeader(title: '服务端与源码'),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
                 child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    ListTile(
-                      leading: widget.controller.isBuilding
-                          ? const SizedBox(
-                              width: 22,
-                              height: 22,
-                              child: CircularProgressIndicator(strokeWidth: 2.2),
-                            )
-                          : const Icon(Icons.build_rounded),
-                      title: Text(widget.controller.isBuilding
-                          ? '正在按依赖顺序构建...'
-                          : '手动构建 Veloce Lab'),
-                      subtitle: const Text(
-                        '执行 yarn workspaces foreach -At run build（按拓扑依赖顺序构建）',
-                      ),
-                      trailing: widget.controller.isBuilding
-                          ? TextButton(
-                              onPressed: widget.onOpenTerminal,
-                              child: const Text('看日志'),
-                            )
-                          : const Icon(Icons.chevron_right_rounded),
-                      onTap: widget.controller.isBuilding || !snap.veloceInstalled
-                          ? null
-                          : () async {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: const Text('已开始按依赖顺序构建，可在终端查看实时输出'),
-                                  action: SnackBarAction(
-                                    label: '看日志',
-                                    onPressed: widget.onOpenTerminal,
-                                  ),
-                                ),
-                              );
-                              final ok = await widget.controller.buildVeloceLab();
-                              if (context.mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text(ok
-                                        ? '构建成功！现在可以重启服务以生产模式运行'
-                                        : '构建失败，请前往终端查看错误日志'),
-                                  ),
-                                );
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _portCtrl,
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(
+                              labelText: '监听端口',
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: DropdownButtonFormField<String>(
+                            initialValue: cfg.runMode,
+                            decoration: const InputDecoration(
+                              labelText: '运行模式',
+                            ),
+                            items: const [
+                              DropdownMenuItem(
+                                  value: 'dev',
+                                  child: Text('Dev (yarn dev，推荐)')),
+                              DropdownMenuItem(
+                                  value: 'prod',
+                                  child: Text('Prod (yarn start)')),
+                            ],
+                            onChanged: (v) {
+                              if (v != null) {
+                                widget.controller
+                                    .updateConfig(cfg.copyWith(runMode: v));
                               }
                             },
+                          ),
+                        ),
+                      ],
                     ),
-                    const Divider(height: 1),
-                    ListTile(
-                      leading: const Icon(Icons.code_rounded),
-                      title: const Text('编辑 yumeri.json'),
-                      subtitle: const Text('配置插件、端口、认证与存储路径'),
-                      trailing: const Icon(Icons.chevron_right_rounded),
-                      onTap: _openYumeriEditor,
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _repoCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Git 仓库地址',
+                      ),
                     ),
-                    const Divider(height: 1),
-                    ListTile(
-                      leading: const Icon(Icons.info_outline_rounded),
-                      title: const Text('PRoot 路径信息'),
-                      subtitle: Text(
-                        'Rootfs: ${snap.rootfsDir.isEmpty ? "N/A" : snap.rootfsDir}\n'
-                        'NativeLib: ${snap.nativeLibDir.isEmpty ? "N/A" : snap.nativeLibDir}',
-                        style: const TextStyle(fontSize: 11.5),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _branchCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Git 分支',
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: FilledButton.icon(
+                        onPressed: _saveBasicSettings,
+                        icon: const Icon(Icons.save_rounded, size: 18),
+                        label: const Text('保存参数'),
                       ),
                     ),
                   ],
                 ),
               ),
-              const SizedBox(height: 14),
+            ),
 
-              Card(
-                color: AppTheme.dangerRed.withValues(alpha: 0.08),
-                child: ListTile(
-                  leading: const Icon(Icons.delete_forever_rounded,
-                      color: AppTheme.dangerRed),
-                  title: const Text(
-                    '重置 PRoot 环境',
-                    style: TextStyle(
-                        color: AppTheme.dangerRed, fontWeight: FontWeight.w600),
+            const _SectionHeader(title: '构建与配置'),
+            Card(
+              child: Column(
+                children: [
+                  ListTile(
+                    leading: widget.controller.isBuilding
+                        ? const SizedBox(
+                            width: 22,
+                            height: 22,
+                            child: CircularProgressIndicator(strokeWidth: 2.2),
+                          )
+                        : const Icon(Icons.build_rounded),
+                    title: Text(widget.controller.isBuilding
+                        ? '正在按依赖顺序构建...'
+                        : '手动构建 Veloce Lab'),
+                    subtitle: const Text(
+                      '执行 yarn workspaces foreach -At run build（按拓扑依赖顺序构建）',
+                    ),
+                    trailing: widget.controller.isBuilding
+                        ? TextButton(
+                            onPressed: widget.onOpenTerminal,
+                            child: const Text('看日志'),
+                          )
+                        : const Icon(Icons.chevron_right_rounded),
+                    onTap: widget.controller.isBuilding || !snap.veloceInstalled
+                        ? null
+                        : () async {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content:
+                                    const Text('已开始按依赖顺序构建，可在终端查看实时输出'),
+                                action: SnackBarAction(
+                                  label: '看日志',
+                                  onPressed: widget.onOpenTerminal,
+                                ),
+                              ),
+                            );
+                            final ok =
+                                await widget.controller.buildVeloceLab();
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(ok
+                                      ? '构建成功！现在可以重启服务以生产模式运行'
+                                      : '构建失败，请前往终端查看错误日志'),
+                                ),
+                              );
+                            }
+                          },
                   ),
-                  subtitle: const Text('彻底清空 Ubuntu rootfs 与 Veloce Lab，重新执行首次安装'),
-                  onTap: _confirmReset,
+                  const Divider(height: 1),
+                  ListTile(
+                    leading: const Icon(Icons.code_rounded),
+                    title: const Text('编辑 yumeri.json'),
+                    subtitle: const Text('配置插件、端口、认证与存储路径'),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: _openYumeriEditor,
+                  ),
+                  const Divider(height: 1),
+                  ListTile(
+                    leading: const Icon(Icons.info_outline_rounded),
+                    title: const Text('PRoot 路径信息'),
+                    subtitle: Text(
+                      'Rootfs: ${snap.rootfsDir.isEmpty ? "N/A" : snap.rootfsDir}\n'
+                      'NativeLib: ${snap.nativeLibDir.isEmpty ? "N/A" : snap.nativeLibDir}',
+                      style: const TextStyle(fontSize: 11.5),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+            const _SectionHeader(title: '危险操作'),
+            Card(
+              color: AppTheme.dangerRed.withValues(alpha: 0.08),
+              child: ListTile(
+                leading: const Icon(Icons.delete_forever_rounded,
+                    color: AppTheme.dangerRed),
+                title: const Text(
+                  '重置 PRoot 环境',
+                  style: TextStyle(
+                      color: AppTheme.dangerRed, fontWeight: FontWeight.w600),
                 ),
+                subtitle: const Text('彻底清空 Ubuntu rootfs 与 Veloce Lab，重新执行首次安装'),
+                onTap: _confirmReset,
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return DefaultTabController(
+      length: 3,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('设置'),
+          bottom: const TabBar(
+            tabs: [
+              Tab(
+                icon: Icon(Icons.hub_outlined, size: 19),
+                text: '渠道与模型',
+              ),
+              Tab(
+                icon: Icon(Icons.auto_awesome_outlined, size: 19),
+                text: '助理管理',
+              ),
+              Tab(
+                icon: Icon(Icons.dns_outlined, size: 19),
+                text: '实例与环境',
               ),
             ],
           ),
-        );
-      },
+        ),
+        body: TabBarView(
+          children: [
+            SettingsChannelsTab(
+              chatController: widget.chatController,
+              instanceController: widget.controller,
+            ),
+            SettingsAgentsTab(
+              chatController: widget.chatController,
+              instanceController: widget.controller,
+            ),
+            _buildInstanceTab(),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SectionHeader extends StatelessWidget {
+  final String title;
+
+  const _SectionHeader({required this.title});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 14, 4, 8),
+      child: Text(
+        title,
+        style: TextStyle(
+          fontSize: 12.5,
+          fontWeight: FontWeight.w600,
+          color: Colors.white.withValues(alpha: 0.6),
+        ),
+      ),
     );
   }
 }

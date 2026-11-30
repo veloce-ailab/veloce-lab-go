@@ -231,7 +231,7 @@ class ProotForegroundService : Service() {
                 )
 
                 val stdoutFuture = executor.submit {
-                    BufferedReader(InputStreamReader(process.inputStream)).use { reader ->
+                    BufferedReader(InputStreamReader(process.inputStream, Charsets.UTF_8)).use { reader ->
                         var line: String? = reader.readLine()
                         while (line != null) {
                             ProotRuntimeBus.emitLog("stdout", line)
@@ -240,7 +240,7 @@ class ProotForegroundService : Service() {
                     }
                 }
                 val stderrFuture = executor.submit {
-                    BufferedReader(InputStreamReader(process.errorStream)).use { reader ->
+                    BufferedReader(InputStreamReader(process.errorStream, Charsets.UTF_8)).use { reader ->
                         var line: String? = reader.readLine()
                         while (line != null) {
                             ProotRuntimeBus.emitLog("stderr", line)
