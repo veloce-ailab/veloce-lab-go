@@ -30,6 +30,7 @@ class MainActivity : FlutterActivity() {
         private const val METHOD_CHANNEL = "com.velocelab.go/proot"
         private const val LOG_EVENT_CHANNEL = "com.velocelab.go/proot_logs"
         private const val STATE_EVENT_CHANNEL = "com.velocelab.go/proot_state"
+        private const val PTY_EVENT_CHANNEL = "com.velocelab.go/pty_events"
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -37,6 +38,7 @@ class MainActivity : FlutterActivity() {
 
     private var logSink: EventChannel.EventSink? = null
     private var stateSink: EventChannel.EventSink? = null
+    private var ptySink: EventChannel.EventSink? = null
 
     private val logListener = object : ProotRuntimeBus.LogListener {
         override fun onLog(stream: String, line: String) {
@@ -56,6 +58,14 @@ class MainActivity : FlutterActivity() {
         override fun onState(payload: Map<String, Any?>) {
             mainHandler.post {
                 stateSink?.success(payload)
+            }
+        }
+    }
+
+    private val ptyListener = object : PtySessionManager.PtyEventListener {
+        override fun onPtyEvent(payload: Map<String, Any?>) {
+            mainHandler.post {
+                ptySink?.success(payload)
             }
         }
     }
@@ -92,6 +102,19 @@ class MainActivity : FlutterActivity() {
                 override fun onCancel(arguments: Any?) {
                     ProotRuntimeBus.removeStateListener(stateListener)
                     stateSink = null
+                }
+            })
+
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, PTY_EVENT_CHANNEL)
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    ptySink = events
+                    PtySessionManager.addListener(ptyListener)
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    PtySessionManager.removeListener(ptyListener)
+                    ptySink = null
                 }
             })
     }
@@ -249,6 +272,72 @@ class MainActivity : FlutterActivity() {
                         mainHandler.post { result.error("RESET_FAILED", e.message, null) }
                     }
                 }
+            }
+
+            "ptyCreate" -> {
+                val sessionId = call.argument<String>("sessionId") ?: ""
+                val workDir = call.argument<String>("workDir") ?: "/root/workspace"
+                val bindSdcard = call.argument<Boolean>("bindSdcard") ?: false
+                val useProotCompat = call.argument<Boolean>("useProotCompat") ?: false
+                val rows = call.argument<Int>("rows") ?: 24
+                val cols = call.argument<Int>("cols") ?: 80
+                if (sessionId.isBlank()) {
+                    result.error("INVALID_ARGS", "sessionId 不能为空", null)
+                    return
+                }
+                workerExecutor.execute {
+                    try {
+                        PtySessionManager.createSession(
+                            context = applicationContext,
+                            sessionId = sessionId,
+                            workDir = workDir,
+                            bindSdcard = bindSdcard,
+                            useProotCompat = useProotCompat,
+                            rows = rows,
+                            cols = cols
+                        )
+                        mainHandler.post { result.success(true) }
+                    } catch (e: Throwable) {
+                        mainHandler.post { result.error("PTY_CREATE_FAILED", e.message, null) }
+                    }
+                }
+            }
+
+            "ptyWrite" -> {
+                val sessionId = call.argument<String>("sessionId") ?: ""
+                val data = call.argument<ByteArray>("data") ?: ByteArray(0)
+                if (sessionId.isNotEmpty() && data.isNotEmpty()) {
+                    workerExecutor.execute {
+                        PtySessionManager.write(sessionId, data)
+                    }
+                }
+                result.success(true)
+            }
+
+            "ptyResize" -> {
+                val sessionId = call.argument<String>("sessionId") ?: ""
+                val rows = call.argument<Int>("rows") ?: 24
+                val cols = call.argument<Int>("cols") ?: 80
+                if (sessionId.isNotEmpty()) {
+                    workerExecutor.execute {
+                        PtySessionManager.resize(sessionId, rows, cols)
+                    }
+                }
+                result.success(true)
+            }
+
+            "ptyClose" -> {
+                val sessionId = call.argument<String>("sessionId") ?: ""
+                if (sessionId.isNotEmpty()) {
+                    workerExecutor.execute {
+                        PtySessionManager.closeSession(sessionId)
+                    }
+                }
+                result.success(true)
+            }
+
+            "ptyList" -> {
+                result.success(PtySessionManager.listActiveSessionIds())
             }
 
             else -> result.notImplemented()
@@ -518,6 +607,7 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         ProotRuntimeBus.removeLogListener(logListener)
         ProotRuntimeBus.removeStateListener(stateListener)
+        PtySessionManager.removeListener(ptyListener)
         workerExecutor.shutdownNow()
         super.onDestroy()
     }

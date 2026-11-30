@@ -3,6 +3,7 @@ import 'package:flutter_markdown/flutter_markdown.dart';
 
 import '../models/chat_models.dart';
 import '../theme/app_theme.dart';
+import 'tap_scale.dart';
 
 /// Renders interleaved text segments and compact vertical-rail operation rows
 /// in exact execution order (e.g., command -> thinking -> text -> tool -> final text).
@@ -222,8 +223,9 @@ class _CompactOperationRowState extends State<_CompactOperationRow> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        InkWell(
+        TapScale(
           borderRadius: BorderRadius.circular(10),
+          scaleDown: 0.98,
           onTap: hasBody
               ? () => setState(() {
                     _userToggled = true;
@@ -324,69 +326,78 @@ class _CompactOperationRowState extends State<_CompactOperationRow> {
                     ),
                   )
                 else if (hasBody)
-                  Icon(
-                    _expanded
-                        ? Icons.keyboard_arrow_up_rounded
-                        : Icons.keyboard_arrow_down_rounded,
-                    size: 18,
-                    color: Colors.white.withValues(alpha: 0.42),
+                  AnimatedRotation(
+                    turns: _expanded ? 0.5 : 0.0,
+                    duration: const Duration(milliseconds: 180),
+                    curve: Curves.easeOutCubic,
+                    child: Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      size: 18,
+                      color: Colors.white.withValues(alpha: 0.42),
+                    ),
                   ),
               ],
             ),
           ),
         ),
-        if (_expanded && hasBody)
-          Container(
-            width: double.infinity,
-            margin: const EdgeInsets.only(left: 34, top: 4, bottom: 4),
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: const Color(0xFF1A1F2E),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: Colors.white.withValues(alpha: 0.06),
-              ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (op.command.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
-                    child: SelectableText(
-                      '\$ ${op.command}',
-                      style: const TextStyle(
-                        fontFamily: 'monospace',
-                        fontSize: 12,
-                        color: AppTheme.successGreen,
-                      ),
+        AnimatedSize(
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topCenter,
+          child: (_expanded && hasBody)
+              ? Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(left: 34, top: 4, bottom: 4),
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF1A1F2E),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.06),
                     ),
                   ),
-                if (!op.isReasoning &&
-                    op.command.isEmpty &&
-                    op.inputText.isNotEmpty)
-                  _CodeSection(label: '输入', text: op.inputText),
-                if (op.outputText.isNotEmpty)
-                  _CodeSection(
-                    label: op.isReasoning ? null : '输出',
-                    text: op.outputText,
-                    monospace: !op.isReasoning,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (op.command.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: SelectableText(
+                            '\$ ${op.command}',
+                            style: const TextStyle(
+                              fontFamily: 'monospace',
+                              fontSize: 12,
+                              color: AppTheme.successGreen,
+                            ),
+                          ),
+                        ),
+                      if (!op.isReasoning &&
+                          op.command.isEmpty &&
+                          op.inputText.isNotEmpty)
+                        _CodeSection(label: '输入', text: op.inputText),
+                      if (op.outputText.isNotEmpty)
+                        _CodeSection(
+                          label: op.isReasoning ? null : '输出',
+                          text: op.outputText,
+                          monospace: !op.isReasoning,
+                        ),
+                      if (op.error.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: SelectableText(
+                            op.error,
+                            style: const TextStyle(
+                              fontFamily: 'monospace',
+                              fontSize: 11.5,
+                              color: AppTheme.dangerRed,
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
-                if (op.error.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 6),
-                    child: SelectableText(
-                      op.error,
-                      style: const TextStyle(
-                        fontFamily: 'monospace',
-                        fontSize: 11.5,
-                        color: AppTheme.dangerRed,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
+                )
+              : const SizedBox.shrink(),
+        ),
       ],
     );
   }
@@ -535,49 +546,56 @@ class PendingApprovalBar extends StatelessWidget {
                   Row(
                     children: [
                       Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: isDeciding(task.id)
-                              ? null
-                              : () => onDecide(task.id, false),
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: AppTheme.dangerRed,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(20),
+                        child: PressScaleWrapper(
+                          enabled: !isDeciding(task.id),
+                          child: OutlinedButton.icon(
+                            onPressed: isDeciding(task.id)
+                                ? null
+                                : () => onDecide(task.id, false),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: AppTheme.dangerRed,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                              side: BorderSide(
+                                color:
+                                    AppTheme.dangerRed.withValues(alpha: 0.5),
+                              ),
                             ),
-                            side: BorderSide(
-                              color: AppTheme.dangerRed.withValues(alpha: 0.5),
-                            ),
+                            icon: const Icon(Icons.close_rounded, size: 16),
+                            label: const Text('拒绝'),
                           ),
-                          icon: const Icon(Icons.close_rounded, size: 16),
-                          label: const Text('拒绝'),
                         ),
                       ),
                       const SizedBox(width: 10),
                       Expanded(
-                        child: FilledButton.icon(
-                          onPressed: isDeciding(task.id)
-                              ? null
-                              : () => onDecide(task.id, true),
-                          style: FilledButton.styleFrom(
-                            backgroundColor: AppTheme.successGreen,
-                            foregroundColor: Colors.black,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(20),
+                        child: PressScaleWrapper(
+                          enabled: !isDeciding(task.id),
+                          child: FilledButton.icon(
+                            onPressed: isDeciding(task.id)
+                                ? null
+                                : () => onDecide(task.id, true),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: AppTheme.successGreen,
+                              foregroundColor: Colors.black,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(20),
+                              ),
                             ),
-                          ),
-                          icon: isDeciding(task.id)
-                              ? const SizedBox(
-                                  width: 14,
-                                  height: 14,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    color: Colors.black,
-                                  ),
-                                )
-                              : const Icon(Icons.check_rounded, size: 16),
-                          label: const Text(
-                            '允许执行',
-                            style: TextStyle(fontWeight: FontWeight.w600),
+                            icon: isDeciding(task.id)
+                                ? const SizedBox(
+                                    width: 14,
+                                    height: 14,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Colors.black,
+                                    ),
+                                  )
+                                : const Icon(Icons.check_rounded, size: 16),
+                            label: const Text(
+                              '允许执行',
+                              style: TextStyle(fontWeight: FontWeight.w600),
+                            ),
                           ),
                         ),
                       ),

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'screens/app_shell.dart';
 import 'services/chat_controller.dart';
 import 'services/instance_controller.dart';
+import 'services/session_terminal_controller.dart';
 import 'theme/app_theme.dart';
 
 void main() {
@@ -20,17 +21,20 @@ class VeloceLabGoApp extends StatefulWidget {
 class _VeloceLabGoAppState extends State<VeloceLabGoApp> {
   late final InstanceController _controller;
   late final ChatController _chatController;
+  late final SessionTerminalController _terminalController;
 
   @override
   void initState() {
     super.initState();
     _controller = InstanceController();
     _chatController = ChatController(instanceController: _controller);
+    _terminalController = SessionTerminalController();
     _controller.initialize();
   }
 
   @override
   void dispose() {
+    _terminalController.dispose();
     _chatController.dispose();
     _controller.dispose();
     super.dispose();
@@ -47,6 +51,7 @@ class _VeloceLabGoAppState extends State<VeloceLabGoApp> {
       home: AppShell(
         controller: _controller,
         chatController: _chatController,
+        sessionTerminalController: _terminalController,
       ),
     );
   }

@@ -3,8 +3,10 @@ import 'package:flutter/material.dart';
 import '../models/instance_state.dart';
 import '../services/chat_controller.dart';
 import '../services/instance_controller.dart';
+import '../services/session_terminal_controller.dart';
 import 'chat_home_screen.dart';
 import 'home_screen.dart';
+import 'session_terminal_screen.dart';
 import 'settings_screen.dart';
 import 'setup_screen.dart';
 import 'terminal_screen.dart';
@@ -13,11 +15,13 @@ import 'workspace_webview_screen.dart';
 class AppShell extends StatefulWidget {
   final InstanceController controller;
   final ChatController chatController;
+  final SessionTerminalController sessionTerminalController;
 
   const AppShell({
     super.key,
     required this.controller,
     required this.chatController,
+    required this.sessionTerminalController,
   });
 
   @override
@@ -85,6 +89,37 @@ class _AppShellState extends State<AppShell> {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => TerminalScreen(controller: widget.controller),
+      ),
+    );
+  }
+
+  void _openSessionTerminalPage() {
+    final workDir = widget.chatController.effectiveWorkspacePath;
+    Navigator.of(context).push(
+      PageRouteBuilder<void>(
+        transitionDuration: const Duration(milliseconds: 240),
+        reverseTransitionDuration: const Duration(milliseconds: 200),
+        pageBuilder: (_, __, ___) => SessionTerminalScreen(
+          terminalController: widget.sessionTerminalController,
+          instanceController: widget.controller,
+          initialWorkDir: workDir,
+        ),
+        transitionsBuilder: (_, animation, __, child) {
+          final curved = CurvedAnimation(
+            parent: animation,
+            curve: Curves.easeOutCubic,
+          );
+          return FadeTransition(
+            opacity: curved,
+            child: SlideTransition(
+              position: Tween<Offset>(
+                begin: const Offset(0, 0.04),
+                end: Offset.zero,
+              ).animate(curved),
+              child: child,
+            ),
+          );
+        },
       ),
     );
   }
@@ -163,10 +198,12 @@ class _AppShellState extends State<AppShell> {
             ChatHomeScreen(
               chatController: widget.chatController,
               instanceController: ctrl,
+              sessionTerminalController: widget.sessionTerminalController,
               onOpenWebUi: _openWebUi,
               onOpenSettings: _openSettingsPage,
               onOpenInstanceMonitor: _openInstanceMonitorPage,
               onOpenTerminal: _openTerminalPage,
+              onOpenSessionTerminal: _openSessionTerminalPage,
             ),
             WorkspaceWebViewScreen(
               key: _workspaceKey,

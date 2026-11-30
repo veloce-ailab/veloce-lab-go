@@ -10,26 +10,32 @@ import '../models/chat_models.dart';
 import '../models/instance_state.dart';
 import '../services/chat_controller.dart';
 import '../services/instance_controller.dart';
+import '../services/session_terminal_controller.dart';
 import '../theme/app_theme.dart';
 import '../widgets/chat_drawers.dart';
 import '../widgets/operation_timeline.dart';
+import '../widgets/tap_scale.dart';
 
 class ChatHomeScreen extends StatefulWidget {
   final ChatController chatController;
   final InstanceController instanceController;
+  final SessionTerminalController sessionTerminalController;
   final VoidCallback onOpenWebUi;
   final VoidCallback onOpenSettings;
   final VoidCallback onOpenInstanceMonitor;
   final VoidCallback onOpenTerminal;
+  final VoidCallback onOpenSessionTerminal;
 
   const ChatHomeScreen({
     super.key,
     required this.chatController,
     required this.instanceController,
+    required this.sessionTerminalController,
     required this.onOpenWebUi,
     required this.onOpenSettings,
     required this.onOpenInstanceMonitor,
     required this.onOpenTerminal,
+    required this.onOpenSessionTerminal,
   });
 
   @override
@@ -470,10 +476,12 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
       listenable: Listenable.merge([
         widget.chatController,
         widget.instanceController,
+        widget.sessionTerminalController,
       ]),
       builder: (context, _) {
         final chat = widget.chatController;
         final inst = widget.instanceController;
+        final term = widget.sessionTerminalController;
         final session = chat.activeSession;
         final messages = session?.messages ?? const <ChatMessageItem>[];
         final isEmptyChat = messages.isEmpty && !chat.isStreaming;
@@ -571,8 +579,9 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
                         // Session / Workspace Pill
                         Expanded(
                           flex: isEmptyChat ? 4 : 6,
-                          child: InkWell(
+                          child: TapScale(
                             borderRadius: BorderRadius.circular(24),
+                            scaleDown: 0.97,
                             onTap: () =>
                                 _scaffoldKey.currentState?.openEndDrawer(),
                             child: Container(
@@ -638,8 +647,9 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
                           // Model Capsule Pill on empty state (just like reference screenshot 2)
                           Flexible(
                             flex: 4,
-                            child: InkWell(
+                            child: TapScale(
                               borderRadius: BorderRadius.circular(24),
+                              scaleDown: 0.96,
                               onTap:
                                   inst.httpHealthy ? _showModelPicker : null,
                               child: Container(
@@ -812,19 +822,37 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
                                       },
                                     ),
                                   ),
-                        if (_showScrollToBottomFab && messages.isNotEmpty)
-                          Positioned(
-                            right: 16,
-                            bottom: 12,
-                            child: _FrostedCircleButton(
-                              tooltip: '滚动到底部',
-                              icon: Icons.arrow_downward_rounded,
-                              onTap: () {
-                                _stickToBottom = true;
-                                _scrollToBottom(force: true);
-                              },
+                        Positioned(
+                          right: 16,
+                          bottom: 12,
+                          child: IgnorePointer(
+                            ignoring:
+                                !(_showScrollToBottomFab && messages.isNotEmpty),
+                            child: AnimatedScale(
+                              scale: (_showScrollToBottomFab &&
+                                      messages.isNotEmpty)
+                                  ? 1.0
+                                  : 0.72,
+                              duration: const Duration(milliseconds: 180),
+                              curve: Curves.easeOutBack,
+                              child: AnimatedOpacity(
+                                opacity: (_showScrollToBottomFab &&
+                                        messages.isNotEmpty)
+                                    ? 1.0
+                                    : 0.0,
+                                duration: const Duration(milliseconds: 160),
+                                child: _FrostedCircleButton(
+                                  tooltip: '滚动到底部',
+                                  icon: Icons.arrow_downward_rounded,
+                                  onTap: () {
+                                    _stickToBottom = true;
+                                    _scrollToBottom(force: true);
+                                  },
+                                ),
+                              ),
                             ),
                           ),
+                        ),
                       ],
                     ),
                   ),
@@ -842,12 +870,19 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
                     controller: _inputCtrl,
                     chatController: chat,
                     enabled: inst.httpHealthy,
+                    canOpenTerminal: inst.snapshot.rootfsInstalled ||
+                        inst.isSupportedPlatform,
+                    terminalAliveCount: term.aliveTabCount,
                     trayOpen: _composerTrayOpen,
                     onToggleTray: () =>
                         setState(() => _composerTrayOpen = !_composerTrayOpen),
                     onPickGallery: () => _pickImage(ImageSource.gallery),
                     onPickCamera: () => _pickImage(ImageSource.camera),
                     onPickFile: _pickAndAttachFile,
+                    onOpenSessionTerminal: () {
+                      setState(() => _composerTrayOpen = false);
+                      widget.onOpenSessionTerminal();
+                    },
                     onPickChannel: _showChannelPicker,
                     onPickModel: _showModelPicker,
                     onSend: () {
@@ -884,7 +919,7 @@ class _FrostedCircleButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return Tooltip(
       message: tooltip,
-      child: InkWell(
+      child: TapScale(
         borderRadius: BorderRadius.circular(22),
         onTap: onTap,
         child: Container(
@@ -1183,8 +1218,9 @@ class _EmptyChatWelcome extends StatelessWidget {
             const SizedBox(height: 22),
 
             // Subtle tip bar
-            InkWell(
+            TapScale(
               borderRadius: BorderRadius.circular(12),
+              scaleDown: 0.97,
               onTap: onOpenSettings,
               child: Padding(
                 padding:
@@ -1237,8 +1273,9 @@ class _QuickActionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
+    return TapScale(
       borderRadius: BorderRadius.circular(18),
+      scaleDown: 0.95,
       onTap: onTap,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
@@ -1362,8 +1399,9 @@ class _MessageBubble extends StatelessWidget {
           const SizedBox(height: 6),
           Row(
             children: [
-              InkWell(
+              TapScale(
                 borderRadius: BorderRadius.circular(8),
+                scaleDown: 0.88,
                 onTap: () {
                   Clipboard.setData(ClipboardData(text: message.visibleText));
                   ScaffoldMessenger.of(context).showSnackBar(
@@ -1374,7 +1412,7 @@ class _MessageBubble extends StatelessWidget {
                   );
                 },
                 child: Padding(
-                  padding: const EdgeInsets.all(4),
+                  padding: const EdgeInsets.all(6),
                   child: Icon(
                     Icons.copy_rounded,
                     size: 15,
@@ -1384,11 +1422,12 @@ class _MessageBubble extends StatelessWidget {
               ),
               if (onRestart != null) ...[
                 const SizedBox(width: 8),
-                InkWell(
+                TapScale(
                   borderRadius: BorderRadius.circular(8),
+                  scaleDown: 0.88,
                   onTap: onRestart,
                   child: Padding(
-                    padding: const EdgeInsets.all(4),
+                    padding: const EdgeInsets.all(6),
                     child: Icon(
                       Icons.replay_rounded,
                       size: 15,
@@ -1454,11 +1493,14 @@ class _ChatComposer extends StatelessWidget {
   final TextEditingController controller;
   final ChatController chatController;
   final bool enabled;
+  final bool canOpenTerminal;
+  final int terminalAliveCount;
   final bool trayOpen;
   final VoidCallback onToggleTray;
   final VoidCallback onPickGallery;
   final VoidCallback onPickCamera;
   final VoidCallback onPickFile;
+  final VoidCallback onOpenSessionTerminal;
   final VoidCallback onPickChannel;
   final VoidCallback onPickModel;
   final VoidCallback onSend;
@@ -1468,11 +1510,14 @@ class _ChatComposer extends StatelessWidget {
     required this.controller,
     required this.chatController,
     required this.enabled,
+    required this.canOpenTerminal,
+    required this.terminalAliveCount,
     required this.trayOpen,
     required this.onToggleTray,
     required this.onPickGallery,
     required this.onPickCamera,
     required this.onPickFile,
+    required this.onOpenSessionTerminal,
     required this.onPickChannel,
     required this.onPickModel,
     required this.onSend,
@@ -1488,6 +1533,8 @@ class _ChatComposer extends StatelessWidget {
         : '选择模型';
     final session = chatController.activeSession;
     final approvalMode = session?.connectorApprovalMode ?? 'sandbox';
+    final trayEnabled =
+        (enabled || canOpenTerminal) && !chatController.isUploadingFile;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
@@ -1520,8 +1567,9 @@ class _ChatComposer extends StatelessWidget {
             padding: const EdgeInsets.only(bottom: 6, left: 4, right: 4),
             child: Row(
               children: [
-                InkWell(
+                TapScale(
                   borderRadius: BorderRadius.circular(14),
+                  scaleDown: 0.95,
                   onTap: enabled ? onPickChannel : null,
                   child: Container(
                     padding:
@@ -1558,8 +1606,9 @@ class _ChatComposer extends StatelessWidget {
                 ),
                 const SizedBox(width: 6),
                 Flexible(
-                  child: InkWell(
+                  child: TapScale(
                     borderRadius: BorderRadius.circular(14),
+                    scaleDown: 0.95,
                     onTap: enabled ? onPickModel : null,
                     child: Container(
                       padding: const EdgeInsets.symmetric(
@@ -1613,23 +1662,47 @@ class _ChatComposer extends StatelessWidget {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                // Left '+' toggle expandable tray (Gallery / Camera / File + Permissions)
-                IconButton(
-                  tooltip: '展开附件与权限选项',
-                  onPressed: enabled && !chatController.isUploadingFile
-                      ? onToggleTray
-                      : null,
-                  icon: chatController.isUploadingFile
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : AnimatedRotation(
-                          turns: trayOpen ? 0.125 : 0.0,
-                          duration: const Duration(milliseconds: 180),
-                          child: const Icon(Icons.add_rounded, size: 24),
+                // Left '+' toggle expandable tray (Gallery / Camera / File / Terminal + Permissions)
+                PressScaleWrapper(
+                  enabled: trayEnabled,
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      IconButton(
+                        tooltip: '展开附件、终端与权限选项',
+                        onPressed: trayEnabled ? onToggleTray : null,
+                        icon: chatController.isUploadingFile
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                    strokeWidth: 2),
+                              )
+                            : AnimatedRotation(
+                                turns: trayOpen ? 0.125 : 0.0,
+                                duration: const Duration(milliseconds: 180),
+                                child: const Icon(Icons.add_rounded, size: 24),
+                              ),
+                      ),
+                      if (terminalAliveCount > 0 && !trayOpen)
+                        Positioned(
+                          right: 6,
+                          top: 6,
+                          child: Container(
+                            width: 8,
+                            height: 8,
+                            decoration: BoxDecoration(
+                              color: AppTheme.successGreen,
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: AppTheme.pillSurface,
+                                width: 1.5,
+                              ),
+                            ),
+                          ),
                         ),
+                    ],
+                  ),
                 ),
 
                 // Borderless input
@@ -1657,35 +1730,49 @@ class _ChatComposer extends StatelessWidget {
                 ),
 
                 // Right Send / Stop circular button
-                if (chatController.isRunActive)
-                  IconButton.filled(
-                    tooltip: '停止会话执行',
-                    style: IconButton.styleFrom(
-                      backgroundColor: AppTheme.dangerRed,
-                    ),
-                    onPressed: onStop,
-                    icon: const Icon(Icons.stop_rounded,
-                        color: Colors.white, size: 20),
-                  )
-                else
-                  IconButton.filled(
-                    tooltip: '发送',
-                    style: IconButton.styleFrom(
-                      backgroundColor: enabled
-                          ? AppTheme.primarySeed
-                          : Colors.white.withValues(alpha: 0.1),
-                    ),
-                    onPressed: enabled ? onSend : null,
-                    icon: const Icon(Icons.arrow_upward_rounded,
-                        color: Colors.white, size: 20),
+                AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 170),
+                  transitionBuilder: (child, anim) => ScaleTransition(
+                    scale: anim,
+                    child: FadeTransition(opacity: anim, child: child),
                   ),
+                  child: chatController.isRunActive
+                      ? PressScaleWrapper(
+                          key: const ValueKey('stop_btn'),
+                          child: IconButton.filled(
+                            tooltip: '停止会话执行',
+                            style: IconButton.styleFrom(
+                              backgroundColor: AppTheme.dangerRed,
+                            ),
+                            onPressed: onStop,
+                            icon: const Icon(Icons.stop_rounded,
+                                color: Colors.white, size: 20),
+                          ),
+                        )
+                      : PressScaleWrapper(
+                          key: const ValueKey('send_btn'),
+                          enabled: enabled,
+                          child: IconButton.filled(
+                            tooltip: '发送',
+                            style: IconButton.styleFrom(
+                              backgroundColor: enabled
+                                  ? AppTheme.primarySeed
+                                  : Colors.white.withValues(alpha: 0.1),
+                            ),
+                            onPressed: enabled ? onSend : null,
+                            icon: const Icon(Icons.arrow_upward_rounded,
+                                color: Colors.white, size: 20),
+                          ),
+                        ),
+                ),
               ],
             ),
           ),
 
-          // Expandable '+' Action Tray: Gallery / Camera / File + Permission Mode Switcher
+          // Expandable '+' Action Tray: Gallery / Camera / File / Terminal + Permission Mode Switcher
           AnimatedCrossFade(
-            duration: const Duration(milliseconds: 200),
+            duration: const Duration(milliseconds: 220),
+            sizeCurve: Curves.easeOutCubic,
             crossFadeState:
                 trayOpen ? CrossFadeState.showFirst : CrossFadeState.showSecond,
             secondChild: const SizedBox.shrink(),
@@ -1710,25 +1797,35 @@ class _ChatComposer extends StatelessWidget {
                           icon: Icons.photo_library_outlined,
                           color: const Color(0xFF60A5FA),
                           label: '相册',
-                          onTap: onPickGallery,
+                          onTap: enabled ? onPickGallery : null,
                         ),
                       ),
-                      const SizedBox(width: 10),
+                      const SizedBox(width: 8),
                       Expanded(
                         child: _TrayTileButton(
                           icon: Icons.photo_camera_outlined,
                           color: AppTheme.accentViolet,
                           label: '拍照',
-                          onTap: onPickCamera,
+                          onTap: enabled ? onPickCamera : null,
                         ),
                       ),
-                      const SizedBox(width: 10),
+                      const SizedBox(width: 8),
                       Expanded(
                         child: _TrayTileButton(
                           icon: Icons.folder_open_rounded,
                           color: AppTheme.successGreen,
                           label: '文件',
-                          onTap: onPickFile,
+                          onTap: enabled ? onPickFile : null,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _TrayTileButton(
+                          icon: Icons.terminal_rounded,
+                          color: AppTheme.warningAmber,
+                          label: '终端',
+                          badgeCount: terminalAliveCount,
+                          onTap: canOpenTerminal ? onOpenSessionTerminal : null,
                         ),
                       ),
                     ],
@@ -1752,8 +1849,9 @@ class _ChatComposer extends StatelessWidget {
                         Expanded(
                           child: Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 3),
-                            child: InkWell(
+                            child: TapScale(
                               borderRadius: BorderRadius.circular(14),
+                              scaleDown: 0.94,
                               onTap: () {
                                 if (session != null) {
                                   chatController.updateActiveSessionSettings(
@@ -1765,7 +1863,9 @@ class _ChatComposer extends StatelessWidget {
                                   );
                                 }
                               },
-                              child: Container(
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 160),
+                                curve: Curves.easeOutCubic,
                                 padding: const EdgeInsets.symmetric(
                                     vertical: 8, horizontal: 6),
                                 decoration: BoxDecoration(
@@ -1826,24 +1926,28 @@ class _TrayTileButton extends StatelessWidget {
   final IconData icon;
   final Color color;
   final String label;
-  final VoidCallback onTap;
+  final int badgeCount;
+  final VoidCallback? onTap;
 
   const _TrayTileButton({
     required this.icon,
     required this.color,
     required this.label,
+    this.badgeCount = 0,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
+    final disabled = onTap == null;
+    return TapScale(
       borderRadius: BorderRadius.circular(14),
+      scaleDown: 0.92,
       onTap: onTap,
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 12),
         decoration: BoxDecoration(
-          color: AppTheme.pillSurface,
+          color: AppTheme.pillSurface.withValues(alpha: disabled ? 0.5 : 1.0),
           borderRadius: BorderRadius.circular(14),
           border: Border.all(
             color: Colors.white.withValues(alpha: 0.07),
@@ -1852,11 +1956,45 @@ class _TrayTileButton extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 22, color: color),
+            Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Icon(
+                  icon,
+                  size: 22,
+                  color: disabled ? Colors.white24 : color,
+                ),
+                if (badgeCount > 0)
+                  Positioned(
+                    right: -9,
+                    top: -6,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 5, vertical: 1),
+                      decoration: BoxDecoration(
+                        color: AppTheme.successGreen,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        '$badgeCount',
+                        style: const TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.black,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
             const SizedBox(height: 5),
             Text(
               label,
-              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500),
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+                color: disabled ? Colors.white30 : null,
+              ),
             ),
           ],
         ),

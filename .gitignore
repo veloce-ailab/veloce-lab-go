@@ -28,6 +28,7 @@ migrate_working_dir/
 
 # Android related
 android/.gradle/
+android/app/.cxx/
 android/local.properties
 android/app/debug/
 android/app/profile/

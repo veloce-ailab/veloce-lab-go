@@ -5,6 +5,7 @@ import '../models/instance_state.dart';
 import '../services/chat_controller.dart';
 import '../services/instance_controller.dart';
 import '../theme/app_theme.dart';
+import 'tap_scale.dart';
 
 class LeftWorkspaceDrawer extends StatefulWidget {
   final ChatController chatController;
@@ -417,7 +418,7 @@ class _LeftWorkspaceDrawerState extends State<LeftWorkspaceDrawer> {
                         onTap: _showSortSheet,
                       ),
                       const SizedBox(width: 8),
-                      InkWell(
+                      TapScale(
                         borderRadius: BorderRadius.circular(20),
                         onTap: () async {
                           await chat.createNewSession();
@@ -549,11 +550,13 @@ class _LeftWorkspaceDrawerState extends State<LeftWorkspaceDrawer> {
                   padding: const EdgeInsets.fromLTRB(16, 4, 12, 8),
                   child: Row(
                     children: [
-                      InkWell(
+                      TapScale(
                         borderRadius: BorderRadius.circular(8),
+                        scaleDown: 0.96,
                         onTap: _showWorkspacePickerSheet,
                         child: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 4, vertical: 4),
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
@@ -581,14 +584,16 @@ class _LeftWorkspaceDrawerState extends State<LeftWorkspaceDrawer> {
                         ),
                       ),
                       const Spacer(),
-                      IconButton(
-                        tooltip: '排序与工作区操作',
-                        iconSize: 19,
-                        visualDensity: VisualDensity.compact,
-                        onPressed: _showSortSheet,
-                        icon: Icon(
-                          Icons.more_horiz_rounded,
-                          color: Colors.white.withValues(alpha: 0.55),
+                      PressScaleWrapper(
+                        child: IconButton(
+                          tooltip: '排序与工作区操作',
+                          iconSize: 19,
+                          visualDensity: VisualDensity.compact,
+                          onPressed: _showSortSheet,
+                          icon: Icon(
+                            Icons.more_horiz_rounded,
+                            color: Colors.white.withValues(alpha: 0.55),
+                          ),
                         ),
                       ),
                     ],
@@ -688,14 +693,18 @@ class _LeftWorkspaceDrawerState extends State<LeftWorkspaceDrawer> {
                   child: Row(
                     children: [
                       Expanded(
-                        child: InkWell(
+                        child: TapScale(
                           borderRadius: BorderRadius.circular(14),
+                          scaleDown: 0.97,
                           onTap: () {
                             Navigator.of(context).pop();
                             widget.onOpenInstanceMonitor();
                           },
-                          child: Row(
-                            children: [
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 2, vertical: 2),
+                            child: Row(
+                              children: [
                               Container(
                                 width: 38,
                                 height: 38,
@@ -766,6 +775,7 @@ class _LeftWorkspaceDrawerState extends State<LeftWorkspaceDrawer> {
                           ),
                         ),
                       ),
+                      ),
                       const SizedBox(width: 10),
                       _SidebarCircleIcon(
                         tooltip: 'Web 端工作台 / 终端',
@@ -814,10 +824,12 @@ class _SidebarCircleIcon extends StatelessWidget {
   Widget build(BuildContext context) {
     return Tooltip(
       message: tooltip,
-      child: InkWell(
+      child: TapScale(
         borderRadius: BorderRadius.circular(size / 2),
         onTap: onTap,
-        child: Container(
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          curve: Curves.easeOutCubic,
           width: size,
           height: size,
           decoration: BoxDecoration(
@@ -855,10 +867,12 @@ class _FilterPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
+    return TapScale(
       borderRadius: BorderRadius.circular(18),
       onTap: onTap,
-      child: Container(
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        curve: Curves.easeOutCubic,
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
         decoration: BoxDecoration(
           color: selected
@@ -902,7 +916,9 @@ class _SessionRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 160),
+      curve: Curves.easeOutCubic,
       margin: const EdgeInsets.symmetric(vertical: 2),
       decoration: BoxDecoration(
         color: selected
@@ -910,61 +926,69 @@ class _SessionRow extends StatelessWidget {
             : Colors.transparent,
         borderRadius: BorderRadius.circular(12),
       ),
-      child: ListTile(
-        dense: true,
-        contentPadding: const EdgeInsets.only(left: 10, right: 2),
-        title: Row(
-          children: [
-            if (running) ...[
-              const SizedBox(
-                width: 10,
-                height: 10,
-                child: CircularProgressIndicator(strokeWidth: 1.6),
-              ),
-              const SizedBox(width: 8),
-            ],
-            Expanded(
-              child: Text(
-                session.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
-                  color: selected
-                      ? Colors.white
-                      : const Color(0xFFD6DCE9),
-                ),
-              ),
-            ),
-          ],
-        ),
-        trailing: PopupMenuButton<String>(
-          iconSize: 17,
-          icon: Icon(
-            Icons.more_horiz_rounded,
-            color: Colors.white.withValues(alpha: 0.4),
-          ),
-          onSelected: (action) {
-            if (action == 'rename') {
-              onRename();
-            } else if (action == 'regen') {
-              onRegenerateTitle();
-            } else if (action == 'delete') {
-              onDelete();
-            }
-          },
-          itemBuilder: (_) => const [
-            PopupMenuItem(value: 'rename', child: Text('重命名')),
-            PopupMenuItem(value: 'regen', child: Text('AI 重生成标题')),
-            PopupMenuItem(
-              value: 'delete',
-              child: Text('删除对话', style: TextStyle(color: AppTheme.dangerRed)),
-            ),
-          ],
-        ),
+      child: TapScale(
+        borderRadius: BorderRadius.circular(12),
+        scaleDown: 0.98,
         onTap: onTap,
         onLongPress: onRename,
+        child: Padding(
+          padding: const EdgeInsets.only(left: 12, right: 2, top: 4, bottom: 4),
+          child: Row(
+            children: [
+              if (running) ...[
+                const SizedBox(
+                  width: 10,
+                  height: 10,
+                  child: CircularProgressIndicator(strokeWidth: 1.6),
+                ),
+                const SizedBox(width: 8),
+              ],
+              Expanded(
+                child: Text(
+                  session.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
+                    color: selected
+                        ? Colors.white
+                        : const Color(0xFFD6DCE9),
+                  ),
+                ),
+              ),
+              PressScaleWrapper(
+                child: PopupMenuButton<String>(
+                  iconSize: 17,
+                  icon: Icon(
+                    Icons.more_horiz_rounded,
+                    color: Colors.white.withValues(alpha: 0.4),
+                  ),
+                  onSelected: (action) {
+                    if (action == 'rename') {
+                      onRename();
+                    } else if (action == 'regen') {
+                      onRegenerateTitle();
+                    } else if (action == 'delete') {
+                      onDelete();
+                    }
+                  },
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(value: 'rename', child: Text('重命名')),
+                    PopupMenuItem(value: 'regen', child: Text('AI 重生成标题')),
+                    PopupMenuItem(
+                      value: 'delete',
+                      child: Text(
+                        '删除对话',
+                        style: TextStyle(color: AppTheme.dangerRed),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

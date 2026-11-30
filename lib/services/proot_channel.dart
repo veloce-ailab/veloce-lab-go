@@ -21,8 +21,22 @@ class ProotChannel {
       EventChannel('com.velocelab.go/proot_logs');
   static const EventChannel _stateEvents =
       EventChannel('com.velocelab.go/proot_state');
+  static const EventChannel _ptyEvents =
+      EventChannel('com.velocelab.go/pty_events');
 
   bool get isSupportedPlatform => Platform.isAndroid;
+
+  Stream<Map<String, dynamic>> ptyEventStream() {
+    if (!isSupportedPlatform) {
+      return const Stream<Map<String, dynamic>>.empty();
+    }
+    return _ptyEvents.receiveBroadcastStream().map((event) {
+      if (event is Map) {
+        return Map<String, dynamic>.from(event);
+      }
+      return <String, dynamic>{};
+    });
+  }
 
   Stream<LogEntry> logStream() {
     if (!isSupportedPlatform) {
@@ -198,5 +212,50 @@ class ProotChannel {
   Future<void> openNotificationSettings() async {
     if (!isSupportedPlatform) return;
     await _method.invokeMethod<bool>('openNotificationSettings');
+  }
+
+  Future<void> ptyCreate({
+    required String sessionId,
+    required String workDir,
+    required bool bindSdcard,
+    required bool useProotCompat,
+    required int rows,
+    required int cols,
+  }) async {
+    if (!isSupportedPlatform) {
+      throw UnsupportedError('会话终端仅支持在 Android 设备上运行');
+    }
+    await _method.invokeMethod<bool>('ptyCreate', {
+      'sessionId': sessionId,
+      'workDir': workDir,
+      'bindSdcard': bindSdcard,
+      'useProotCompat': useProotCompat,
+      'rows': rows,
+      'cols': cols,
+    });
+  }
+
+  Future<void> ptyWrite(String sessionId, Uint8List data) async {
+    if (!isSupportedPlatform) return;
+    await _method.invokeMethod<bool>('ptyWrite', {
+      'sessionId': sessionId,
+      'data': data,
+    });
+  }
+
+  Future<void> ptyResize(String sessionId, int rows, int cols) async {
+    if (!isSupportedPlatform) return;
+    await _method.invokeMethod<bool>('ptyResize', {
+      'sessionId': sessionId,
+      'rows': rows,
+      'cols': cols,
+    });
+  }
+
+  Future<void> ptyClose(String sessionId) async {
+    if (!isSupportedPlatform) return;
+    await _method.invokeMethod<bool>('ptyClose', {
+      'sessionId': sessionId,
+    });
   }
 }

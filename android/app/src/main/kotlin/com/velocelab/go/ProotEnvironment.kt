@@ -26,6 +26,13 @@ data class BootstrapConfig(
     val nodeVersion: String = "24.9.0"
 )
 
+data class PtyLaunchSpec(
+    val executable: String,
+    val args: List<String>,
+    val env: List<String>,
+    val hostCwd: String
+)
+
 class ProotEnvironment(private val context: Context) {
 
     val rootDir: File = File(context.filesDir, "proot_env")
@@ -836,6 +843,141 @@ class ProotEnvironment(private val context: Context) {
         env["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
         env["COREPACK_ENABLE_DOWNLOAD_PROMPT"] = "0"
         return pb
+    }
+
+    fun buildPtyLaunchSpec(
+        workDir: String = "/root/workspace",
+        bindSdcard: Boolean = false,
+        useProotCompat: Boolean = false
+    ): PtyLaunchSpec {
+        ensureBaseDirectories()
+        val effectiveWorkDir = workDir.trim().ifEmpty { "/root/workspace" }
+        val shellBootstrap =
+            "mkdir -p ${shellQuote(effectiveWorkDir)} 2>/dev/null || true; " +
+                "cd ${shellQuote(effectiveWorkDir)} 2>/dev/null || cd /root; " +
+                "exec /bin/bash -l"
+
+        if (!useProotCompat && isTawcrootBinaryAvailable()) {
+            File(rootfsDir, "tmp").mkdirs()
+            File(rootfsDir, "dev").mkdirs()
+            File(rootfsDir, "proc").mkdirs()
+            File(rootfsDir, "sys").mkdirs()
+            File(rootfsDir, "root/workspace").mkdirs()
+            ensureGnuCoreutilsLinks()
+
+            val guestWorkDir = File(rootfsDir, effectiveWorkDir.removePrefix("/"))
+            if (effectiveWorkDir.startsWith("/root") && !isSymlink(guestWorkDir)) {
+                guestWorkDir.mkdirs()
+            }
+            val guestTmpDir = File(rootfsDir, "tmp")
+            val hostCwd = if (guestWorkDir.isDirectory && !isSymlink(guestWorkDir)) {
+                guestWorkDir.absolutePath
+            } else {
+                guestTmpDir.absolutePath
+            }
+
+            // Do NOT pass -s to tawcroot here: PtyNative.spawnPty already calls setsid() + TIOCSCTTY.
+            val args = mutableListOf(
+                tawcrootBinary.absolutePath,
+                "-r", rootfsDir.absolutePath,
+                "-b", "/dev:/dev",
+                "-b", "/proc:/proc",
+                "-b", "/sys:/sys"
+            )
+            if (bindSdcard) {
+                val sdcard = File("/sdcard")
+                if (sdcard.isDirectory && sdcard.canRead()) {
+                    File(rootfsDir, "sdcard").mkdirs()
+                    args.add("-b")
+                    args.add("/sdcard:/sdcard")
+                }
+            }
+            args.addAll(listOf("--", "/bin/bash", "-lc", shellBootstrap))
+
+            val env = listOf(
+                "HOME=/root",
+                "USER=root",
+                "SHELL=/bin/bash",
+                "TERM=xterm-256color",
+                "COLORTERM=truecolor",
+                "LANG=C.UTF-8",
+                "TMPDIR=/tmp",
+                "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                "COREPACK_ENABLE_DOWNLOAD_PROMPT=0"
+            )
+            return PtyLaunchSpec(
+                executable = tawcrootBinary.absolutePath,
+                args = args,
+                env = env,
+                hostCwd = hostCwd
+            )
+        }
+
+        if (!isProotBinaryAvailable()) {
+            throw IllegalStateException(
+                "未找到容器运行时二进制 (libtawcroot.so / libproot.so)。"
+            )
+        }
+
+        ensureGnuCoreutilsLinks()
+        val args = mutableListOf(
+            prootBinary.absolutePath,
+            "--kill-on-exit",
+            "--link2symlink",
+            "-0",
+            "-r", rootfsDir.absolutePath,
+            "-w", "/root",
+            "-b", "/dev",
+            "-b", "/dev/urandom:/dev/random",
+            "-b", "/proc",
+            "-b", "/sys",
+            "-b", "${File(fakeProcDir, "stat").absolutePath}:/proc/stat",
+            "-b", "${File(fakeProcDir, "loadavg").absolutePath}:/proc/loadavg",
+            "-b", "${File(fakeProcDir, "uptime").absolutePath}:/proc/uptime",
+            "-b", "${File(fakeProcDir, "version").absolutePath}:/proc/version",
+            "-b", "${File(fakeProcDir, "vmstat").absolutePath}:/proc/vmstat",
+            "-b", "${File(rootfsDir, "tmp").absolutePath}:/dev/shm"
+        )
+        if (bindSdcard) {
+            val sdcard = File("/sdcard")
+            if (sdcard.exists()) {
+                args.add("-b")
+                args.add("/sdcard:/sdcard")
+            }
+        }
+        args.addAll(
+            listOf(
+                "/usr/bin/env",
+                "-i",
+                "HOME=/root",
+                "USER=root",
+                "SHELL=/bin/bash",
+                "TERM=xterm-256color",
+                "COLORTERM=truecolor",
+                "LANG=C.UTF-8",
+                "TMPDIR=/tmp",
+                "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                "COREPACK_ENABLE_DOWNLOAD_PROMPT=0",
+                "/bin/bash",
+                "-lc",
+                shellBootstrap
+            )
+        )
+
+        val env = mutableListOf(
+            "PROOT_TMP_DIR=${tmpDir.absolutePath}",
+            "PROOT_NO_SECCOMP=1",
+            "LD_LIBRARY_PATH=${nativeLibDir.absolutePath}"
+        )
+        if (prootLoader.exists()) {
+            env.add("PROOT_LOADER=${prootLoader.absolutePath}")
+        }
+        return PtyLaunchSpec(
+            executable = prootBinary.absolutePath,
+            args = args,
+            env = env,
+            hostCwd = tmpDir.absolutePath
+        )
     }
 
     fun calculateDiskUsageBytes(): Long {
