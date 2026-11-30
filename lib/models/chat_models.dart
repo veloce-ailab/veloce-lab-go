@@ -742,12 +742,12 @@ class ChatSessionItem {
     this.latestRunId = '',
     this.modelName = '',
     this.userChannelId,
-    this.runMode = 'agent',
+    this.runMode = 'assistant',
     this.agentId = '',
     this.skillIds = const [],
     this.mcpServerIds = const [],
     this.knowledgeBaseIds = const [],
-    this.connectorApprovalMode = 'ask',
+    this.connectorApprovalMode = 'sandbox',
     this.connectorAutoApprove = false,
     this.maxTokens = 0,
     this.temperature,
@@ -849,6 +849,12 @@ class ChatSessionItem {
       runId = ((json['latest_run'] as Map)['id'] ?? '').toString();
     }
 
+    final rawRunMode = (json['run_mode'] ?? '').toString().trim();
+    final effectiveRunMode =
+        ['assistant', 'chat', 'agent_group'].contains(rawRunMode)
+            ? rawRunMode
+            : 'assistant';
+
     return ChatSessionItem(
       id: (json['id'] ?? '').toString(),
       title: ((json['title'] ?? '').toString().trim().isEmpty)
@@ -860,16 +866,15 @@ class ChatSessionItem {
       latestRunId: runId,
       modelName: (json['model_name'] ?? '').toString(),
       userChannelId: (json['user_channel_id'] as num?)?.toInt(),
-      runMode: ((json['run_mode'] ?? '').toString().isEmpty)
-          ? 'agent'
-          : (json['run_mode'] ?? 'agent').toString(),
+      runMode: effectiveRunMode,
       agentId: (json['agent_id'] ?? '').toString(),
       skillIds: _parseStringList(json['skill_ids']),
       mcpServerIds: _parseStringList(json['mcp_server_ids']),
       knowledgeBaseIds: _parseStringList(json['knowledge_base_ids']),
-      connectorApprovalMode: rawApprovalMode.isNotEmpty
-          ? rawApprovalMode
-          : (autoApprove ? 'full_access' : 'ask'),
+      connectorApprovalMode:
+          ['sandbox', 'full_access', 'assistant'].contains(rawApprovalMode)
+              ? rawApprovalMode
+              : (autoApprove ? 'full_access' : 'sandbox'),
       connectorAutoApprove: autoApprove,
       maxTokens: (json['max_tokens'] as num?)?.toInt() ?? 0,
       temperature: (json['temperature'] as num?)?.toDouble(),

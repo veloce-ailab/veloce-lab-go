@@ -668,14 +668,21 @@ class ChatController extends ChangeNotifier {
     _pendingApprovals = const [];
     notifyListeners();
 
-    final apiMessages = historyMessages
-        .where((m) => m.role == 'user' || m.role == 'assistant')
-        .map((m) => {
-              'role': m.role,
-              'content': m.content,
-              if (m.displayContent != null) 'display_content': m.displayContent,
-            })
-        .toList();
+    // Backend automatically loads prior messages from SQLite for `session_id`,
+    // so only send the new user message to avoid duplicating conversation history.
+    final apiMessages = [
+      {
+        'role': userMsg.role,
+        'content': userMsg.content,
+        if (userMsg.displayContent != null)
+          'display_content': userMsg.displayContent,
+      },
+    ];
+
+    final effectiveRunMode =
+        ['assistant', 'chat', 'agent_group'].contains(session.runMode)
+            ? session.runMode
+            : 'assistant';
 
     final stream = _api.streamCompletion(
       sessionId: session.id,
@@ -691,7 +698,7 @@ class ChatController extends ChangeNotifier {
       workspacePath: session.workspacePath.isNotEmpty
           ? session.workspacePath
           : effectiveWorkspacePath,
-      runMode: session.runMode,
+      runMode: effectiveRunMode,
       agentId: session.agentId,
       skillIds: session.skillIds,
       mcpServerIds: session.mcpServerIds,

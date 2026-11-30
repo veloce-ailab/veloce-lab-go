@@ -758,16 +758,17 @@ class _RightSessionInfoDrawerState extends State<RightSessionInfoDrawer> {
                           ],
                           DropdownButtonFormField<String>(
                             initialValue:
-                                ['agent', 'chat'].contains(session.runMode)
+                                ['assistant', 'chat'].contains(session.runMode)
                                     ? session.runMode
-                                    : 'agent',
+                                    : 'assistant',
                             decoration: const InputDecoration(
                               labelText: '会话模式',
                               isDense: true,
                             ),
                             items: const [
                               DropdownMenuItem(
-                                  value: 'agent', child: Text('Agent 模式（工具调用）')),
+                                  value: 'assistant',
+                                  child: Text('助理模式（启用工具调用）')),
                               DropdownMenuItem(
                                   value: 'chat', child: Text('纯对话模式')),
                             ],
@@ -837,19 +838,23 @@ class _RightSessionInfoDrawerState extends State<RightSessionInfoDrawer> {
                           ),
                           const SizedBox(height: 10),
                           DropdownButtonFormField<String>(
-                            initialValue: const ['ask', 'auto', 'full_access']
-                                    .contains(session.connectorApprovalMode)
+                            initialValue: const [
+                              'sandbox',
+                              'assistant',
+                              'full_access'
+                            ].contains(session.connectorApprovalMode)
                                 ? session.connectorApprovalMode
-                                : 'ask',
+                                : 'sandbox',
                             decoration: const InputDecoration(
                               labelText: '工具权限审批策略',
                               isDense: true,
                             ),
                             items: const [
                               DropdownMenuItem(
-                                  value: 'ask', child: Text('每次询问（推荐）')),
+                                  value: 'sandbox',
+                                  child: Text('沙箱模式（工作区内自动执行）')),
                               DropdownMenuItem(
-                                  value: 'auto', child: Text('自动批准安全操作')),
+                                  value: 'assistant', child: Text('每次执行均需审批')),
                               DropdownMenuItem(
                                   value: 'full_access',
                                   child: Text('完全自动允许 (Full Access)')),
