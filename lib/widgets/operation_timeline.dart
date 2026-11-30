@@ -139,20 +139,28 @@ class _CompactOperationRow extends StatefulWidget {
 
 class _CompactOperationRowState extends State<_CompactOperationRow> {
   late bool _expanded;
+  bool _userToggled = false;
 
   @override
   void initState() {
     super.initState();
-    _expanded = widget.live && widget.operation.isPendingApproval;
+    _expanded = widget.live &&
+        (widget.operation.isRunning || widget.operation.isPendingApproval);
   }
 
   @override
   void didUpdateWidget(covariant _CompactOperationRow oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.live &&
-        widget.operation.isPendingApproval &&
-        !oldWidget.operation.isPendingApproval) {
+    if (_userToggled) return;
+    final wasActive =
+        oldWidget.operation.isRunning || oldWidget.operation.isPendingApproval;
+    final isActive =
+        widget.operation.isRunning || widget.operation.isPendingApproval;
+    if (widget.live && isActive && !wasActive) {
       _expanded = true;
+    } else if (wasActive && !isActive) {
+      // Automatically collapse once tool call / command finishes executing.
+      _expanded = false;
     }
   }
 
@@ -216,7 +224,12 @@ class _CompactOperationRowState extends State<_CompactOperationRow> {
       children: [
         InkWell(
           borderRadius: BorderRadius.circular(10),
-          onTap: hasBody ? () => setState(() => _expanded = !_expanded) : null,
+          onTap: hasBody
+              ? () => setState(() {
+                    _userToggled = true;
+                    _expanded = !_expanded;
+                  })
+              : null,
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 3),
             child: Row(

@@ -105,6 +105,8 @@ class ChatController extends ChangeNotifier {
   bool get isLoadingData => _isLoadingData;
   bool get isLoadingSession => _isLoadingSession;
   bool get isStreaming => _isStreaming;
+  bool get isRunActive =>
+      _isStreaming || (_activeSession?.hasRunningBackendRun ?? false);
   bool get authRequired => _authRequired;
   String get streamingContent => _streamingContent;
   String get streamingReasoning => _streamingReasoning;
@@ -910,14 +912,28 @@ class ChatController extends ChangeNotifier {
   }
 
   Future<void> stopGeneration() async {
-    final runId = _activeRunId;
+    final runId = _activeRunId.isNotEmpty
+        ? _activeRunId
+        : (_activeSession?.latestRunId ?? '');
     _stopApprovalPolling();
     await _streamSub?.cancel();
     _streamSub = null;
     if (runId.isNotEmpty) {
-      unawaited(_api.stopRun(runId).catchError((_) {}));
+      try {
+        await _api.stopRun(runId);
+      } catch (e) {
+        _errorMessage = '停止执行失败: $e';
+      }
     }
-    await _finishStreaming();
+    if (_activeSession != null && _activeSession!.hasRunningBackendRun) {
+      _activeSession = _activeSession!.copyWith(latestRunStatus: 'cancelled');
+    }
+    if (_isStreaming) {
+      await _finishStreaming();
+    } else {
+      notifyListeners();
+      await refreshActiveSession();
+    }
   }
 
   Future<void> _finishStreaming() async {
@@ -1000,6 +1016,7 @@ class ChatController extends ChangeNotifier {
               prevLast?.content != nextLast?.content ||
               prevLast?.operations.length != nextLast?.operations.length ||
               prevLast?.timeline.length != nextLast?.timeline.length ||
+              current.latestRunStatus != detail.latestRunStatus ||
               current.title != detail.title;
 
       final approvalsChanged =

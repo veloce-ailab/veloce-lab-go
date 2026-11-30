@@ -715,6 +715,7 @@ class ChatSessionItem {
   final String workspacePath;
   final String connectorDeviceId;
   final String latestRunId;
+  final String latestRunStatus;
   final String modelName;
   final int? userChannelId;
   final String runMode;
@@ -740,6 +741,7 @@ class ChatSessionItem {
     this.workspacePath = '/root/workspace',
     this.connectorDeviceId = '',
     this.latestRunId = '',
+    this.latestRunStatus = '',
     this.modelName = '',
     this.userChannelId,
     this.runMode = 'assistant',
@@ -759,12 +761,19 @@ class ChatSessionItem {
     this.messages = const [],
   });
 
+  bool get hasRunningBackendRun =>
+      latestRunId.isNotEmpty &&
+      (latestRunStatus == 'running' ||
+          latestRunStatus == 'queued' ||
+          latestRunStatus == 'pending');
+
   ChatSessionItem copyWith({
     String? title,
     String? workspaceId,
     String? workspacePath,
     String? connectorDeviceId,
     String? latestRunId,
+    String? latestRunStatus,
     String? modelName,
     int? userChannelId,
     String? runMode,
@@ -789,6 +798,7 @@ class ChatSessionItem {
       workspacePath: workspacePath ?? this.workspacePath,
       connectorDeviceId: connectorDeviceId ?? this.connectorDeviceId,
       latestRunId: latestRunId ?? this.latestRunId,
+      latestRunStatus: latestRunStatus ?? this.latestRunStatus,
       modelName: modelName ?? this.modelName,
       userChannelId: userChannelId ?? this.userChannelId,
       runMode: runMode ?? this.runMode,
@@ -842,11 +852,16 @@ class ChatSessionItem {
     final rawApprovalMode = (json['connector_approval_mode'] ?? '').toString();
 
     String runId = (json['active_run_id'] ?? json['latest_run_id'] ?? '').toString();
-    if (runId.isEmpty && json['active_run'] is Map) {
-      runId = ((json['active_run'] as Map)['id'] ?? '').toString();
+    String runStatus = '';
+    if (json['active_run'] is Map) {
+      final ar = json['active_run'] as Map;
+      if (runId.isEmpty) runId = (ar['id'] ?? '').toString();
+      runStatus = (ar['status'] ?? '').toString();
     }
-    if (runId.isEmpty && json['latest_run'] is Map) {
-      runId = ((json['latest_run'] as Map)['id'] ?? '').toString();
+    if (json['latest_run'] is Map) {
+      final lr = json['latest_run'] as Map;
+      if (runId.isEmpty) runId = (lr['id'] ?? '').toString();
+      if (runStatus.isEmpty) runStatus = (lr['status'] ?? '').toString();
     }
 
     final rawRunMode = (json['run_mode'] ?? '').toString().trim();
@@ -864,6 +879,7 @@ class ChatSessionItem {
       workspacePath: (json['connector_workspace_path'] ?? '').toString(),
       connectorDeviceId: (json['connector_device_id'] ?? '').toString(),
       latestRunId: runId,
+      latestRunStatus: runStatus,
       modelName: (json['model_name'] ?? '').toString(),
       userChannelId: (json['user_channel_id'] as num?)?.toInt(),
       runMode: effectiveRunMode,

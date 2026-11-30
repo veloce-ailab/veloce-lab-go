@@ -1583,9 +1583,9 @@ class _ChatComposer extends StatelessWidget {
                 ),
 
                 // Right Send / Stop circular button
-                if (chatController.isStreaming)
+                if (chatController.isRunActive)
                   IconButton.filled(
-                    tooltip: '停止生成',
+                    tooltip: '停止会话执行',
                     style: IconButton.styleFrom(
                       backgroundColor: AppTheme.dangerRed,
                     ),
