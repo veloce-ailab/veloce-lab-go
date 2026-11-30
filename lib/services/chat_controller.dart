@@ -705,6 +705,11 @@ class ChatController extends ChangeNotifier {
       knowledgeBaseIds: session.knowledgeBaseIds,
       connectorApprovalMode: session.connectorApprovalMode,
       connectorAutoApprove: session.connectorAutoApprove,
+      // In `assistant` mode, backend's SSE stream parser only extracts `delta.content`
+      // and drops `delta.tool_calls` (producing empty responses when the model calls tools).
+      // Keeping `stream: false` + `progress_stream: true` matches Web Chat.tsx and
+      // delivers full tool calls, reasoning, operations, and text over SSE.
+      upstreamStream: effectiveRunMode == 'chat',
       maxTokens: session.maxTokens > 0 ? session.maxTokens : null,
       temperature: session.temperature,
       reasoningEffort: session.reasoningEffort,
@@ -765,9 +770,13 @@ class ChatController extends ChangeNotifier {
         } else if (type == 'error') {
           _errorMessage = (p['error'] ?? p['message'] ?? '生成出错').toString();
         } else if (type == 'done' || type == 'complete') {
-          final finalContent = (p['content'] ?? '').toString();
+          final msgObj = p['message'];
+          final finalContent = msgObj is Map
+              ? (msgObj['content'] ?? '').toString()
+              : (p['content'] ?? '').toString();
           if (_streamingContent.isEmpty && finalContent.isNotEmpty) {
             _streamingContent = finalContent;
+            _appendStreamingText(finalContent, round: 1);
           }
         }
         notifyListeners();

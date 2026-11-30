@@ -410,6 +410,7 @@ class VeloceApiClient {
     List<String>? knowledgeBaseIds,
     String? connectorApprovalMode,
     bool connectorAutoApprove = false,
+    bool upstreamStream = false,
     int? maxTokens,
     double? temperature,
     String? reasoningEffort,
@@ -426,7 +427,7 @@ class VeloceApiClient {
       'model': model,
       if (channelId != null && channelId > 0) 'channel_id': channelId,
       'messages': messages,
-      'stream': true,
+      'stream': upstreamStream,
       'progress_stream': true,
       if (workspaceId != null && workspaceId.isNotEmpty)
         'workspace_id': workspaceId,
