@@ -4,6 +4,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../models/chat_models.dart';
 import '../models/instance_state.dart';
@@ -43,8 +44,10 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
 
   bool _stickToBottom = true;
   bool _showScrollToBottomFab = false;
+  bool _composerTrayOpen = false;
   String? _lastSessionId;
   int _lastRenderedSignature = 0;
+  final ImagePicker _imagePicker = ImagePicker();
 
   @override
   void initState() {
@@ -104,7 +107,42 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
     });
   }
 
+  Future<void> _pickImage(ImageSource source) async {
+    setState(() => _composerTrayOpen = false);
+    try {
+      final picked = await _imagePicker.pickImage(
+        source: source,
+        imageQuality: 88,
+      );
+      if (picked == null) return;
+      final bytes = await picked.readAsBytes();
+      if (bytes.isEmpty) return;
+      final name = picked.name.isNotEmpty
+          ? picked.name
+          : 'photo_${DateTime.now().millisecondsSinceEpoch}.jpg';
+      final ok = await widget.chatController.attachFile(
+        name: name,
+        bytes: bytes,
+        mimeType: _guessMimeType(name),
+      );
+      if (!ok && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(widget.chatController.errorMessage ?? '图片上传失败'),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('获取图片失败: $e')),
+        );
+      }
+    }
+  }
+
   Future<void> _pickAndAttachFile() async {
+    setState(() => _composerTrayOpen = false);
     try {
       final result = await FilePicker.platform.pickFiles(
         allowMultiple: false,
@@ -479,6 +517,7 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
 
         return Scaffold(
           key: _scaffoldKey,
+          drawerEdgeDragWidth: 88,
           drawer: LeftWorkspaceDrawer(
             chatController: chat,
             instanceController: inst,
@@ -493,7 +532,17 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
             onOpenTerminal: widget.onOpenTerminal,
             onOpenWebUi: widget.onOpenWebUi,
           ),
-          body: Container(
+          body: GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onHorizontalDragEnd: (details) {
+              final vx = details.primaryVelocity ?? 0;
+              if (vx > 420) {
+                _scaffoldKey.currentState?.openDrawer();
+              } else if (vx < -420) {
+                _scaffoldKey.currentState?.openEndDrawer();
+              }
+            },
+            child: Container(
             decoration: const BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
@@ -788,20 +837,31 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
                         chat.decideApproval(taskId, approved: approved),
                   ),
 
-                  // Bottom Floating Capsule Composer
+                  // Bottom Floating Capsule Composer + Expandable '+' Tray
                   _ChatComposer(
                     controller: _inputCtrl,
                     chatController: chat,
                     enabled: inst.httpHealthy,
+                    trayOpen: _composerTrayOpen,
+                    onToggleTray: () =>
+                        setState(() => _composerTrayOpen = !_composerTrayOpen),
+                    onPickGallery: () => _pickImage(ImageSource.gallery),
+                    onPickCamera: () => _pickImage(ImageSource.camera),
                     onPickFile: _pickAndAttachFile,
                     onPickChannel: _showChannelPicker,
                     onPickModel: _showModelPicker,
-                    onSend: () => _send(),
+                    onSend: () {
+                      if (_composerTrayOpen) {
+                        setState(() => _composerTrayOpen = false);
+                      }
+                      _send();
+                    },
                     onStop: chat.stopGeneration,
                   ),
                 ],
               ),
             ),
+          ),
           ),
         );
       },
@@ -1394,6 +1454,10 @@ class _ChatComposer extends StatelessWidget {
   final TextEditingController controller;
   final ChatController chatController;
   final bool enabled;
+  final bool trayOpen;
+  final VoidCallback onToggleTray;
+  final VoidCallback onPickGallery;
+  final VoidCallback onPickCamera;
   final VoidCallback onPickFile;
   final VoidCallback onPickChannel;
   final VoidCallback onPickModel;
@@ -1404,6 +1468,10 @@ class _ChatComposer extends StatelessWidget {
     required this.controller,
     required this.chatController,
     required this.enabled,
+    required this.trayOpen,
+    required this.onToggleTray,
+    required this.onPickGallery,
+    required this.onPickCamera,
     required this.onPickFile,
     required this.onPickChannel,
     required this.onPickModel,
@@ -1418,6 +1486,8 @@ class _ChatComposer extends StatelessWidget {
     final modelName = chatController.selectedModel.isNotEmpty
         ? chatController.selectedModel
         : '选择模型';
+    final session = chatController.activeSession;
+    final approvalMode = session?.connectorApprovalMode ?? 'sandbox';
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
@@ -1445,7 +1515,7 @@ class _ChatComposer extends StatelessWidget {
               ),
             ),
 
-          // Compact frosted Channel & Model selector strip above the floating input capsule
+          // Compact frosted Channel & Model selector strip
           Padding(
             padding: const EdgeInsets.only(bottom: 6, left: 4, right: 4),
             child: Row(
@@ -1530,7 +1600,7 @@ class _ChatComposer extends StatelessWidget {
             ),
           ),
 
-          // Main Floating Capsule Input Bar (matching reference screenshots)
+          // Main Floating Capsule Input Bar
           Container(
             padding: const EdgeInsets.fromLTRB(6, 4, 6, 4),
             decoration: BoxDecoration(
@@ -1543,11 +1613,11 @@ class _ChatComposer extends StatelessWidget {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                // Left '+' Add File button
+                // Left '+' toggle expandable tray (Gallery / Camera / File + Permissions)
                 IconButton(
-                  tooltip: '添加文件',
+                  tooltip: '展开附件与权限选项',
                   onPressed: enabled && !chatController.isUploadingFile
-                      ? onPickFile
+                      ? onToggleTray
                       : null,
                   icon: chatController.isUploadingFile
                       ? const SizedBox(
@@ -1555,7 +1625,11 @@ class _ChatComposer extends StatelessWidget {
                           height: 18,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
-                      : const Icon(Icons.add_rounded, size: 24),
+                      : AnimatedRotation(
+                          turns: trayOpen ? 0.125 : 0.0,
+                          duration: const Duration(milliseconds: 180),
+                          child: const Icon(Icons.add_rounded, size: 24),
+                        ),
                 ),
 
                 // Borderless input
@@ -1608,7 +1682,184 @@ class _ChatComposer extends StatelessWidget {
               ],
             ),
           ),
+
+          // Expandable '+' Action Tray: Gallery / Camera / File + Permission Mode Switcher
+          AnimatedCrossFade(
+            duration: const Duration(milliseconds: 200),
+            crossFadeState:
+                trayOpen ? CrossFadeState.showFirst : CrossFadeState.showSecond,
+            secondChild: const SizedBox.shrink(),
+            firstChild: Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(top: 10),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: AppTheme.bgElevated,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: 0.08),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _TrayTileButton(
+                          icon: Icons.photo_library_outlined,
+                          color: const Color(0xFF60A5FA),
+                          label: '相册',
+                          onTap: onPickGallery,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: _TrayTileButton(
+                          icon: Icons.photo_camera_outlined,
+                          color: AppTheme.accentViolet,
+                          label: '拍照',
+                          onTap: onPickCamera,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: _TrayTileButton(
+                          icon: Icons.folder_open_rounded,
+                          color: AppTheme.successGreen,
+                          label: '文件',
+                          onTap: onPickFile,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    '执行权限',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: Colors.white.withValues(alpha: 0.55),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      for (final item in const [
+                        ('sandbox', Icons.shield_outlined, '沙箱'),
+                        ('full_access', Icons.bolt_rounded, '完全允许'),
+                        ('assistant', Icons.verified_user_outlined, '辅助批准'),
+                      ])
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 3),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(14),
+                              onTap: () {
+                                if (session != null) {
+                                  chatController.updateActiveSessionSettings(
+                                    session.copyWith(
+                                      connectorApprovalMode: item.$1,
+                                      connectorAutoApprove:
+                                          item.$1 == 'full_access',
+                                    ),
+                                  );
+                                }
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                    vertical: 8, horizontal: 6),
+                                decoration: BoxDecoration(
+                                  color: approvalMode == item.$1
+                                      ? AppTheme.primarySeed
+                                          .withValues(alpha: 0.24)
+                                      : AppTheme.pillSurface,
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                    color: approvalMode == item.$1
+                                        ? AppTheme.primarySeed
+                                        : Colors.white.withValues(alpha: 0.08),
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Icon(
+                                      item.$2,
+                                      size: 14,
+                                      color: approvalMode == item.$1
+                                          ? AppTheme.primarySeed
+                                          : Colors.white60,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Flexible(
+                                      child: Text(
+                                        item.$3,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: approvalMode == item.$1
+                                              ? FontWeight.w600
+                                              : FontWeight.normal,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
         ],
+      ),
+    );
+  }
+}
+
+class _TrayTileButton extends StatelessWidget {
+  final IconData icon;
+  final Color color;
+  final String label;
+  final VoidCallback onTap;
+
+  const _TrayTileButton({
+    required this.icon,
+    required this.color,
+    required this.label,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(14),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        decoration: BoxDecoration(
+          color: AppTheme.pillSurface,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: Colors.white.withValues(alpha: 0.07),
+          ),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 22, color: color),
+            const SizedBox(height: 5),
+            Text(
+              label,
+              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500),
+            ),
+          ],
+        ),
       ),
     );
   }

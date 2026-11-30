@@ -7,6 +7,12 @@ import '../models/chat_models.dart';
 import 'instance_controller.dart';
 import 'veloce_api_client.dart';
 
+enum SessionSortMode {
+  updatedDesc,
+  createdDesc,
+  titleAsc,
+}
+
 class ChatController extends ChangeNotifier {
   static const String defaultWorkspacePath = '/root/workspace';
 
@@ -23,6 +29,7 @@ class ChatController extends ChangeNotifier {
   List<ConnectorDeviceItem> _devices = const [];
 
   String _selectedWorkspaceId = ''; // '' means all workspaces
+  SessionSortMode _sortMode = SessionSortMode.updatedDesc;
   ChatSessionItem? _activeSession;
   SessionUsageInfo _usage = const SessionUsageInfo();
 
@@ -92,7 +99,14 @@ class ChatController extends ChangeNotifier {
   }
 
   String get selectedWorkspaceId => _selectedWorkspaceId;
+  SessionSortMode get sortMode => _sortMode;
   ChatSessionItem? get activeSession => _activeSession;
+
+  void setSortMode(SessionSortMode mode) {
+    if (_sortMode == mode) return;
+    _sortMode = mode;
+    notifyListeners();
+  }
   SessionUsageInfo get usage => _usage;
 
   int? get selectedChannelId => _selectedChannelId;
@@ -153,13 +167,26 @@ class ChatController extends ChangeNotifier {
   }
 
   List<ChatSessionItem> get filteredSessions {
-    if (_selectedWorkspaceId.isEmpty) return _sessions;
-    return _sessions
-        .where((s) =>
-            s.workspaceId == _selectedWorkspaceId ||
-            (s.workspaceId.isEmpty &&
-                selectedWorkspace?.path == defaultWorkspacePath))
-        .toList();
+    final base = _selectedWorkspaceId.isEmpty
+        ? List<ChatSessionItem>.from(_sessions)
+        : _sessions
+            .where((s) =>
+                s.workspaceId == _selectedWorkspaceId ||
+                (s.workspaceId.isEmpty &&
+                    selectedWorkspace?.path == defaultWorkspacePath))
+            .toList();
+
+    base.sort((a, b) {
+      switch (_sortMode) {
+        case SessionSortMode.updatedDesc:
+          return b.updatedAt.compareTo(a.updatedAt);
+        case SessionSortMode.createdDesc:
+          return b.createdAt.compareTo(a.createdAt);
+        case SessionSortMode.titleAsc:
+          return a.title.toLowerCase().compareTo(b.title.toLowerCase());
+      }
+    });
+    return base;
   }
 
   void _onInstanceChanged() {
@@ -894,9 +921,50 @@ class ChatController extends ChangeNotifier {
 
   Future<void> renameActiveSession(String newTitle) async {
     final session = _activeSession;
+    if (session == null) return;
+    await renameSession(session.id, newTitle);
+  }
+
+  Future<void> renameSession(String sessionId, String newTitle) async {
     final trimmed = newTitle.trim();
-    if (session == null || trimmed.isEmpty) return;
-    await updateActiveSessionSettings(session.copyWith(title: trimmed));
+    if (trimmed.isEmpty) return;
+    final target = _activeSession?.id == sessionId
+        ? _activeSession!
+        : _sessions.firstWhere(
+            (s) => s.id == sessionId,
+            orElse: () => ChatSessionItem(id: sessionId, title: trimmed),
+          );
+    final updated = target.copyWith(title: trimmed);
+    try {
+      final saved = await _api.saveSessionSnapshot(updated);
+      if (_activeSession?.id == sessionId) {
+        _activeSession = saved.copyWith(messages: _activeSession?.messages);
+      }
+      _sessions = _sessions.map((s) => s.id == sessionId ? saved : s).toList();
+      notifyListeners();
+    } catch (e) {
+      _errorMessage = '重命名会话失败: $e';
+      notifyListeners();
+    }
+  }
+
+  Future<void> regenerateSessionTitle(String sessionId) async {
+    try {
+      final title = await _api.regenerateTitle(sessionId);
+      if (title != null && title.trim().isNotEmpty) {
+        final t = title.trim();
+        if (_activeSession?.id == sessionId) {
+          _activeSession = _activeSession!.copyWith(title: t);
+        }
+        _sessions = _sessions
+            .map((s) => s.id == sessionId ? s.copyWith(title: t) : s)
+            .toList();
+        notifyListeners();
+      }
+    } catch (e) {
+      _errorMessage = '重生成标题失败: $e';
+      notifyListeners();
+    }
   }
 
   Future<void> restartFromMessage(String messageId) async {

@@ -8,7 +8,7 @@ import '../theme/app_theme.dart';
 import 'settings_agents_tab.dart';
 import 'settings_channels_tab.dart';
 
-class SettingsScreen extends StatefulWidget {
+class SettingsScreen extends StatelessWidget {
   final InstanceController controller;
   final ChatController chatController;
   final VoidCallback onEnvironmentReset;
@@ -22,14 +22,199 @@ class SettingsScreen extends StatefulWidget {
     required this.onOpenTerminal,
   });
 
+  void _push(BuildContext context, Widget page) {
+    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
+  }
+
   @override
-  State<SettingsScreen> createState() => _SettingsScreenState();
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([controller, chatController]),
+      builder: (context, _) {
+        final cfg = controller.config;
+        final snap = controller.snapshot;
+
+        return Scaffold(
+          appBar: AppBar(title: const Text('设置')),
+          body: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+            children: [
+              const _SectionHeader(title: '模型与对话'),
+              Card(
+                child: Column(
+                  children: [
+                    _CategoryTile(
+                      icon: Icons.hub_outlined,
+                      iconColor: AppTheme.primarySeed,
+                      title: '渠道与模型',
+                      subtitle:
+                          '已配置 ${chatController.catalog.length} 个启用渠道 · 管理 API Key 与模型同步',
+                      onTap: () => _push(
+                        context,
+                        Scaffold(
+                          appBar: AppBar(title: const Text('渠道与模型')),
+                          body: SettingsChannelsTab(
+                            chatController: chatController,
+                            instanceController: controller,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    _CategoryTile(
+                      icon: Icons.auto_awesome_outlined,
+                      iconColor: AppTheme.accentViolet,
+                      title: '助理管理',
+                      subtitle:
+                          '共 ${chatController.agents.length} 个助理 · 创建与编辑系统提示词及默认模型',
+                      onTap: () => _push(
+                        context,
+                        Scaffold(
+                          appBar: AppBar(title: const Text('助理管理')),
+                          body: SettingsAgentsTab(
+                            chatController: chatController,
+                            instanceController: controller,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              const _SectionHeader(title: '连接与运行环境'),
+              Card(
+                child: Column(
+                  children: [
+                    _CategoryTile(
+                      icon: cfg.isRemoteMode
+                          ? Icons.cloud_done_outlined
+                          : Icons.phone_android_rounded,
+                      iconColor: const Color(0xFF60A5FA),
+                      title: '连接模式与远程实例',
+                      subtitle: cfg.isRemoteMode
+                          ? '当前：远程实例 (${controller.serverUrl})'
+                          : '当前：本地 PRoot 实例 (:${cfg.port})',
+                      onTap: () => _push(
+                        context,
+                        _ConnectionSettingsPage(controller: controller),
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    _CategoryTile(
+                      icon: Icons.dns_outlined,
+                      iconColor: AppTheme.successGreen,
+                      title: 'PRoot 环境与构建',
+                      subtitle:
+                          '模式: ${cfg.runMode.toUpperCase()} · 手动构建、yumeri.json 与环境重置',
+                      onTap: () => _push(
+                        context,
+                        _ProotEnvSettingsPage(
+                          controller: controller,
+                          onOpenTerminal: onOpenTerminal,
+                          onEnvironmentReset: onEnvironmentReset,
+                        ),
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    _CategoryTile(
+                      icon: Icons.shield_outlined,
+                      iconColor: snap.ignoringBatteryOptimizations &&
+                              snap.notificationsEnabled
+                          ? AppTheme.successGreen
+                          : AppTheme.warningAmber,
+                      title: '后台运行保活',
+                      subtitle: snap.ignoringBatteryOptimizations
+                          ? '电池优化白名单已开启 · 常驻通知保活'
+                          : '建议开启电池优化白名单防止后台休眠回收',
+                      onTap: () => _push(
+                        context,
+                        _KeepAliveSettingsPage(controller: controller),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              const _SectionHeader(title: '调试工具'),
+              Card(
+                child: _CategoryTile(
+                  icon: Icons.terminal_rounded,
+                  iconColor: Colors.white70,
+                  title: 'PRoot 控制台与日志',
+                  subtitle: '查看实时运行日志并在 PRoot Ubuntu 内执行命令',
+                  onTap: onOpenTerminal,
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
 }
 
-class _SettingsScreenState extends State<SettingsScreen> {
-  late final TextEditingController _portCtrl;
-  late final TextEditingController _repoCtrl;
-  late final TextEditingController _branchCtrl;
+class _CategoryTile extends StatelessWidget {
+  final IconData icon;
+  final Color iconColor;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  const _CategoryTile({
+    required this.icon,
+    required this.iconColor,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+      leading: Container(
+        width: 38,
+        height: 38,
+        decoration: BoxDecoration(
+          color: iconColor.withValues(alpha: 0.14),
+          borderRadius: BorderRadius.circular(11),
+        ),
+        child: Icon(icon, size: 20, color: iconColor),
+      ),
+      title: Text(
+        title,
+        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+      ),
+      subtitle: Padding(
+        padding: const EdgeInsets.only(top: 2),
+        child: Text(
+          subtitle,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 12,
+            color: Colors.white.withValues(alpha: 0.58),
+          ),
+        ),
+      ),
+      trailing: const Icon(Icons.chevron_right_rounded, color: Colors.white38),
+      onTap: onTap,
+    );
+  }
+}
+
+class _ConnectionSettingsPage extends StatefulWidget {
+  final InstanceController controller;
+
+  const _ConnectionSettingsPage({required this.controller});
+
+  @override
+  State<_ConnectionSettingsPage> createState() =>
+      _ConnectionSettingsPageState();
+}
+
+class _ConnectionSettingsPageState extends State<_ConnectionSettingsPage> {
   late final TextEditingController _remoteUrlCtrl;
   late final TextEditingController _remoteTokenCtrl;
   bool _testingRemote = false;
@@ -38,24 +223,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void initState() {
     super.initState();
     final cfg = widget.controller.config;
-    _portCtrl = TextEditingController(text: cfg.port.toString());
-    _repoCtrl = TextEditingController(text: cfg.repoUrl);
-    _branchCtrl = TextEditingController(text: cfg.branch);
     _remoteUrlCtrl = TextEditingController(text: cfg.remoteUrl);
     _remoteTokenCtrl = TextEditingController(text: cfg.remoteApiToken);
   }
 
   @override
   void dispose() {
-    _portCtrl.dispose();
-    _repoCtrl.dispose();
-    _branchCtrl.dispose();
     _remoteUrlCtrl.dispose();
     _remoteTokenCtrl.dispose();
     super.dispose();
   }
 
-  Future<void> _saveRemoteSettings({required String mode}) async {
+  Future<void> _save({required String mode}) async {
     final url = _remoteUrlCtrl.text.trim();
     if (mode == 'remote' && url.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -79,6 +258,232 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       );
     }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: widget.controller,
+      builder: (context, _) {
+        final cfg = widget.controller.config;
+        return Scaffold(
+          appBar: AppBar(title: const Text('连接模式与远程实例')),
+          body: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SizedBox(
+                        width: double.infinity,
+                        child: SegmentedButton<String>(
+                          segments: const [
+                            ButtonSegment(
+                              value: 'local',
+                              icon:
+                                  Icon(Icons.phone_android_rounded, size: 17),
+                              label: Text('本地 PRoot'),
+                            ),
+                            ButtonSegment(
+                              value: 'remote',
+                              icon: Icon(Icons.cloud_outlined, size: 17),
+                              label: Text('远程实例'),
+                            ),
+                          ],
+                          selected: {cfg.connectionMode},
+                          onSelectionChanged: (set) {
+                            final nextMode = set.first;
+                            if (nextMode == 'local') {
+                              _save(mode: 'local');
+                            } else {
+                              widget.controller.updateConfig(
+                                cfg.copyWith(connectionMode: 'remote'),
+                              );
+                            }
+                          },
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      TextField(
+                        controller: _remoteUrlCtrl,
+                        decoration: const InputDecoration(
+                          labelText: '远程 Veloce Lab 地址',
+                          hintText:
+                              'https://veloce.example.com 或 http://192.168.1.10:3000',
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _remoteTokenCtrl,
+                        obscureText: true,
+                        decoration: const InputDecoration(
+                          labelText: 'API Token / Bearer（可选）',
+                          hintText: '使用账号密码登录时可留空',
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Row(
+                        children: [
+                          OutlinedButton.icon(
+                            onPressed: _testingRemote
+                                ? null
+                                : () async {
+                                    setState(() => _testingRemote = true);
+                                    final (_, msg) = await widget.controller
+                                        .testRemoteConnection(
+                                            _remoteUrlCtrl.text);
+                                    if (mounted) {
+                                      setState(() => _testingRemote = false);
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(
+                                        SnackBar(content: Text(msg)),
+                                      );
+                                    }
+                                  },
+                            icon: _testingRemote
+                                ? const SizedBox(
+                                    width: 14,
+                                    height: 14,
+                                    child: CircularProgressIndicator(
+                                        strokeWidth: 2),
+                                  )
+                                : const Icon(Icons.wifi_tethering_rounded,
+                                    size: 17),
+                            label: const Text('测试连接'),
+                          ),
+                          const Spacer(),
+                          FilledButton.icon(
+                            onPressed: () => _save(mode: 'remote'),
+                            icon:
+                                const Icon(Icons.cloud_done_outlined, size: 17),
+                            label: const Text('连接远程'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _KeepAliveSettingsPage extends StatelessWidget {
+  final InstanceController controller;
+
+  const _KeepAliveSettingsPage({required this.controller});
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) {
+        final snap = controller.snapshot;
+        return Scaffold(
+          appBar: AppBar(title: const Text('后台运行保活')),
+          body: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              Card(
+                child: Column(
+                  children: [
+                    ListTile(
+                      leading: Icon(
+                        snap.ignoringBatteryOptimizations
+                            ? Icons.battery_saver_rounded
+                            : Icons.battery_alert_rounded,
+                        color: snap.ignoringBatteryOptimizations
+                            ? AppTheme.successGreen
+                            : AppTheme.warningAmber,
+                      ),
+                      title: const Text('忽略电池优化'),
+                      subtitle: Text(
+                        snap.ignoringBatteryOptimizations
+                            ? '已加入白名单，切后台/锁屏后不易被系统杀死'
+                            : '未开启（建议点击开启，防止后台运行 PRoot 时被系统休眠回收）',
+                      ),
+                      trailing: snap.ignoringBatteryOptimizations
+                          ? const Icon(Icons.check_circle_rounded,
+                              color: AppTheme.successGreen)
+                          : TextButton(
+                              onPressed:
+                                  controller.requestIgnoreBatteryOptimizations,
+                              child: const Text('去开启'),
+                            ),
+                      onTap: controller.requestIgnoreBatteryOptimizations,
+                    ),
+                    const Divider(height: 1),
+                    ListTile(
+                      leading: Icon(
+                        snap.notificationsEnabled
+                            ? Icons.notifications_active_rounded
+                            : Icons.notifications_off_rounded,
+                        color: snap.notificationsEnabled
+                            ? AppTheme.successGreen
+                            : AppTheme.warningAmber,
+                      ),
+                      title: const Text('常驻运行通知'),
+                      subtitle: Text(
+                        snap.notificationsEnabled
+                            ? '通知权限已开启，服务运行/初始化/构建期间将常驻前台通知保活'
+                            : '通知权限被关闭，建议开启以显示运行状态并增强保活',
+                      ),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: controller.openNotificationSettings,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _ProotEnvSettingsPage extends StatefulWidget {
+  final InstanceController controller;
+  final VoidCallback onOpenTerminal;
+  final VoidCallback onEnvironmentReset;
+
+  const _ProotEnvSettingsPage({
+    required this.controller,
+    required this.onOpenTerminal,
+    required this.onEnvironmentReset,
+  });
+
+  @override
+  State<_ProotEnvSettingsPage> createState() => _ProotEnvSettingsPageState();
+}
+
+class _ProotEnvSettingsPageState extends State<_ProotEnvSettingsPage> {
+  late final TextEditingController _portCtrl;
+  late final TextEditingController _repoCtrl;
+  late final TextEditingController _branchCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    final cfg = widget.controller.config;
+    _portCtrl = TextEditingController(text: cfg.port.toString());
+    _repoCtrl = TextEditingController(text: cfg.repoUrl);
+    _branchCtrl = TextEditingController(text: cfg.branch);
+  }
+
+  @override
+  void dispose() {
+    _portCtrl.dispose();
+    _repoCtrl.dispose();
+    _branchCtrl.dispose();
+    super.dispose();
   }
 
   Future<void> _saveBasicSettings() async {
@@ -160,9 +565,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         }
                         await widget.controller
                             .writeYumeriConfig(editorCtrl.text);
-                        if (ctx.mounted) {
-                          Navigator.of(ctx).pop();
-                        }
+                        if (ctx.mounted) Navigator.of(ctx).pop();
                         if (mounted) {
                           ScaffoldMessenger.of(context).showSnackBar(
                             const SnackBar(
@@ -227,395 +630,205 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
-  Widget _buildInstanceTab() {
+  @override
+  Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: widget.controller,
       builder: (context, _) {
         final cfg = widget.controller.config;
         final snap = widget.controller.snapshot;
 
-        return ListView(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
-          children: [
-            const _SectionHeader(title: '连接模式与远程实例'),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(14),
+        return Scaffold(
+          appBar: AppBar(title: const Text('PRoot 环境与构建')),
+          body: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+            children: [
+              const _SectionHeader(title: '启动与挂载'),
+              Card(
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    SizedBox(
-                      width: double.infinity,
-                      child: SegmentedButton<String>(
-                        segments: const [
-                          ButtonSegment(
-                            value: 'local',
-                            icon: Icon(Icons.phone_android_rounded, size: 17),
-                            label: Text('本地 PRoot'),
+                    SwitchListTile(
+                      title: const Text('启动应用时自动启动服务端'),
+                      subtitle: const Text('每次打开自动拉起 PRoot 后端'),
+                      value: cfg.autoStart,
+                      onChanged: (v) => widget.controller
+                          .updateConfig(cfg.copyWith(autoStart: v)),
+                    ),
+                    const Divider(height: 1),
+                    SwitchListTile(
+                      title: const Text('挂载手机存储 (/sdcard)'),
+                      subtitle: const Text('允许 PRoot 环境访问 /sdcard（重启生效）'),
+                      value: cfg.bindSdcard,
+                      onChanged: (v) => widget.controller
+                          .updateConfig(cfg.copyWith(bindSdcard: v)),
+                    ),
+                    const Divider(height: 1),
+                    SwitchListTile(
+                      title: const Text('使用国内镜像源'),
+                      subtitle: const Text('TUNA Ubuntu + npmmirror'),
+                      value: cfg.useChinaMirror,
+                      onChanged: (v) => widget.controller
+                          .updateConfig(cfg.copyWith(useChinaMirror: v)),
+                    ),
+                  ],
+                ),
+              ),
+              const _SectionHeader(title: '服务端与源码'),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _portCtrl,
+                              keyboardType: TextInputType.number,
+                              decoration:
+                                  const InputDecoration(labelText: '监听端口'),
+                            ),
                           ),
-                          ButtonSegment(
-                            value: 'remote',
-                            icon: Icon(Icons.cloud_outlined, size: 17),
-                            label: Text('远程实例'),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: DropdownButtonFormField<String>(
+                              initialValue: cfg.runMode,
+                              decoration:
+                                  const InputDecoration(labelText: '运行模式'),
+                              items: const [
+                                DropdownMenuItem(
+                                    value: 'dev',
+                                    child: Text('Dev (yarn dev)')),
+                                DropdownMenuItem(
+                                    value: 'prod',
+                                    child: Text('Prod (yarn start)')),
+                              ],
+                              onChanged: (v) {
+                                if (v != null) {
+                                  widget.controller
+                                      .updateConfig(cfg.copyWith(runMode: v));
+                                }
+                              },
+                            ),
                           ),
                         ],
-                        selected: {cfg.connectionMode},
-                        onSelectionChanged: (set) {
-                          final nextMode = set.first;
-                          if (nextMode == 'local') {
-                            _saveRemoteSettings(mode: 'local');
-                          } else {
-                            widget.controller.updateConfig(
-                              cfg.copyWith(connectionMode: 'remote'),
-                            );
-                          }
-                        },
                       ),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: _remoteUrlCtrl,
-                      decoration: const InputDecoration(
-                        labelText: '远程 Veloce Lab 地址',
-                        hintText: 'https://veloce.example.com 或 http://192.168.1.10:3000',
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _repoCtrl,
+                        decoration:
+                            const InputDecoration(labelText: 'Git 仓库地址'),
                       ),
-                    ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: _remoteTokenCtrl,
-                      obscureText: true,
-                      decoration: const InputDecoration(
-                        labelText: 'API Token / Bearer（可选）',
-                        hintText: '使用账号密码登录时可留空',
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: _branchCtrl,
+                        decoration: const InputDecoration(labelText: 'Git 分支'),
                       ),
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        OutlinedButton.icon(
-                          onPressed: _testingRemote
-                              ? null
-                              : () async {
-                                  setState(() => _testingRemote = true);
-                                  final (_, msg) = await widget.controller
-                                      .testRemoteConnection(
-                                          _remoteUrlCtrl.text);
-                                  if (mounted) {
-                                    setState(() => _testingRemote = false);
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(content: Text(msg)),
-                                    );
-                                  }
-                                },
-                          icon: _testingRemote
-                              ? const SizedBox(
-                                  width: 14,
-                                  height: 14,
-                                  child:
-                                      CircularProgressIndicator(strokeWidth: 2),
-                                )
-                              : const Icon(Icons.wifi_tethering_rounded,
-                                  size: 17),
-                          label: const Text('测试连接'),
+                      const SizedBox(height: 12),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: FilledButton.icon(
+                          onPressed: _saveBasicSettings,
+                          icon: const Icon(Icons.save_rounded, size: 18),
+                          label: const Text('保存参数'),
                         ),
-                        const Spacer(),
-                        FilledButton.icon(
-                          onPressed: () => _saveRemoteSettings(mode: 'remote'),
-                          icon: const Icon(Icons.cloud_done_outlined, size: 17),
-                          label: const Text('连接远程'),
-                        ),
-                      ],
-                    ),
-                  ],
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
-
-            const _SectionHeader(title: '后台运行保活'),
-            Card(
-              child: Column(
-                children: [
-                  ListTile(
-                    leading: Icon(
-                      snap.ignoringBatteryOptimizations
-                          ? Icons.battery_saver_rounded
-                          : Icons.battery_alert_rounded,
-                      color: snap.ignoringBatteryOptimizations
-                          ? AppTheme.successGreen
-                          : AppTheme.warningAmber,
-                    ),
-                    title: const Text('忽略电池优化'),
-                    subtitle: Text(
-                      snap.ignoringBatteryOptimizations
-                          ? '已加入白名单，切后台/锁屏后不易被系统杀死'
-                          : '未开启（建议点击开启，防止后台运行 PRoot 时被系统休眠回收）',
-                    ),
-                    trailing: snap.ignoringBatteryOptimizations
-                        ? const Icon(Icons.check_circle_rounded,
-                            color: AppTheme.successGreen)
-                        : TextButton(
-                            onPressed: widget
-                                .controller.requestIgnoreBatteryOptimizations,
-                            child: const Text('去开启'),
-                          ),
-                    onTap: widget.controller.requestIgnoreBatteryOptimizations,
-                  ),
-                  const Divider(height: 1),
-                  ListTile(
-                    leading: Icon(
-                      snap.notificationsEnabled
-                          ? Icons.notifications_active_rounded
-                          : Icons.notifications_off_rounded,
-                      color: snap.notificationsEnabled
-                          ? AppTheme.successGreen
-                          : AppTheme.warningAmber,
-                    ),
-                    title: const Text('常驻运行通知'),
-                    subtitle: Text(
-                      snap.notificationsEnabled
-                          ? '通知权限已开启，服务运行/初始化/构建期间将常驻前台通知保活'
-                          : '通知权限被关闭，建议开启以显示运行状态并增强保活',
-                    ),
-                    trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: widget.controller.openNotificationSettings,
-                  ),
-                ],
-              ),
-            ),
-
-            const _SectionHeader(title: '启动与环境选项'),
-            Card(
-              child: Column(
-                children: [
-                  SwitchListTile(
-                    title: const Text('启动应用时自动启动服务端'),
-                    subtitle: const Text('每次打开 Veloce Lab Go 自动拉起 PRoot 后端'),
-                    value: cfg.autoStart,
-                    onChanged: (v) => widget.controller
-                        .updateConfig(cfg.copyWith(autoStart: v)),
-                  ),
-                  const Divider(height: 1),
-                  SwitchListTile(
-                    title: const Text('挂载手机存储 (/sdcard)'),
-                    subtitle: const Text('允许 PRoot 环境内访问 /sdcard（重启生效）'),
-                    value: cfg.bindSdcard,
-                    onChanged: (v) => widget.controller
-                        .updateConfig(cfg.copyWith(bindSdcard: v)),
-                  ),
-                  const Divider(height: 1),
-                  SwitchListTile(
-                    title: const Text('使用国内镜像源'),
-                    subtitle: const Text('TUNA Ubuntu + npmmirror'),
-                    value: cfg.useChinaMirror,
-                    onChanged: (v) => widget.controller
-                        .updateConfig(cfg.copyWith(useChinaMirror: v)),
-                  ),
-                ],
-              ),
-            ),
-
-            const _SectionHeader(title: '服务端与源码'),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
+              const _SectionHeader(title: '构建与配置'),
+              Card(
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: _portCtrl,
-                            keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(
-                              labelText: '监听端口',
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: DropdownButtonFormField<String>(
-                            initialValue: cfg.runMode,
-                            decoration: const InputDecoration(
-                              labelText: '运行模式',
-                            ),
-                            items: const [
-                              DropdownMenuItem(
-                                  value: 'dev',
-                                  child: Text('Dev (yarn dev，推荐)')),
-                              DropdownMenuItem(
-                                  value: 'prod',
-                                  child: Text('Prod (yarn start)')),
-                            ],
-                            onChanged: (v) {
-                              if (v != null) {
-                                widget.controller
-                                    .updateConfig(cfg.copyWith(runMode: v));
-                              }
-                            },
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: _repoCtrl,
-                      decoration: const InputDecoration(
-                        labelText: 'Git 仓库地址',
+                    ListTile(
+                      leading: widget.controller.isBuilding
+                          ? const SizedBox(
+                              width: 22,
+                              height: 22,
+                              child:
+                                  CircularProgressIndicator(strokeWidth: 2.2),
+                            )
+                          : const Icon(Icons.build_rounded),
+                      title: Text(widget.controller.isBuilding
+                          ? '正在按依赖顺序构建...'
+                          : '手动构建 Veloce Lab'),
+                      subtitle: const Text(
+                        '执行 yarn workspaces foreach -At run build',
                       ),
-                    ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: _branchCtrl,
-                      decoration: const InputDecoration(
-                        labelText: 'Git 分支',
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: FilledButton.icon(
-                        onPressed: _saveBasicSettings,
-                        icon: const Icon(Icons.save_rounded, size: 18),
-                        label: const Text('保存参数'),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-
-            const _SectionHeader(title: '构建与配置'),
-            Card(
-              child: Column(
-                children: [
-                  ListTile(
-                    leading: widget.controller.isBuilding
-                        ? const SizedBox(
-                            width: 22,
-                            height: 22,
-                            child: CircularProgressIndicator(strokeWidth: 2.2),
-                          )
-                        : const Icon(Icons.build_rounded),
-                    title: Text(widget.controller.isBuilding
-                        ? '正在按依赖顺序构建...'
-                        : '手动构建 Veloce Lab'),
-                    subtitle: const Text(
-                      '执行 yarn workspaces foreach -At run build（按拓扑依赖顺序构建）',
-                    ),
-                    trailing: widget.controller.isBuilding
-                        ? TextButton(
-                            onPressed: widget.onOpenTerminal,
-                            child: const Text('看日志'),
-                          )
-                        : const Icon(Icons.chevron_right_rounded),
-                    onTap: widget.controller.isBuilding || !snap.veloceInstalled
-                        ? null
-                        : () async {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content:
-                                    const Text('已开始按依赖顺序构建，可在终端查看实时输出'),
-                                action: SnackBarAction(
-                                  label: '看日志',
-                                  onPressed: widget.onOpenTerminal,
-                                ),
-                              ),
-                            );
-                            final ok =
-                                await widget.controller.buildVeloceLab();
-                            if (context.mounted) {
+                      trailing: widget.controller.isBuilding
+                          ? TextButton(
+                              onPressed: widget.onOpenTerminal,
+                              child: const Text('看日志'),
+                            )
+                          : const Icon(Icons.chevron_right_rounded),
+                      onTap: widget.controller.isBuilding ||
+                              !snap.veloceInstalled
+                          ? null
+                          : () async {
                               ScaffoldMessenger.of(context).showSnackBar(
                                 SnackBar(
-                                  content: Text(ok
-                                      ? '构建成功！现在可以重启服务以生产模式运行'
-                                      : '构建失败，请前往终端查看错误日志'),
+                                  content: const Text('已开始按依赖顺序构建'),
+                                  action: SnackBarAction(
+                                    label: '看日志',
+                                    onPressed: widget.onOpenTerminal,
+                                  ),
                                 ),
                               );
-                            }
-                          },
-                  ),
-                  const Divider(height: 1),
-                  ListTile(
-                    leading: const Icon(Icons.code_rounded),
-                    title: const Text('编辑 yumeri.json'),
-                    subtitle: const Text('配置插件、端口、认证与存储路径'),
-                    trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: _openYumeriEditor,
-                  ),
-                  const Divider(height: 1),
-                  ListTile(
-                    leading: const Icon(Icons.info_outline_rounded),
-                    title: const Text('PRoot 路径信息'),
-                    subtitle: Text(
-                      'Rootfs: ${snap.rootfsDir.isEmpty ? "N/A" : snap.rootfsDir}\n'
-                      'NativeLib: ${snap.nativeLibDir.isEmpty ? "N/A" : snap.nativeLibDir}',
-                      style: const TextStyle(fontSize: 11.5),
+                              final ok =
+                                  await widget.controller.buildVeloceLab();
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(ok
+                                        ? '构建成功！'
+                                        : '构建失败，请前往终端查看日志'),
+                                  ),
+                                );
+                              }
+                            },
                     ),
-                  ),
-                ],
-              ),
-            ),
-
-            const _SectionHeader(title: '危险操作'),
-            Card(
-              color: AppTheme.dangerRed.withValues(alpha: 0.08),
-              child: ListTile(
-                leading: const Icon(Icons.delete_forever_rounded,
-                    color: AppTheme.dangerRed),
-                title: const Text(
-                  '重置 PRoot 环境',
-                  style: TextStyle(
-                      color: AppTheme.dangerRed, fontWeight: FontWeight.w600),
+                    const Divider(height: 1),
+                    ListTile(
+                      leading: const Icon(Icons.code_rounded),
+                      title: const Text('编辑 yumeri.json'),
+                      subtitle: const Text('配置插件、端口、认证与存储路径'),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: _openYumeriEditor,
+                    ),
+                    const Divider(height: 1),
+                    ListTile(
+                      leading: const Icon(Icons.info_outline_rounded),
+                      title: const Text('PRoot 路径信息'),
+                      subtitle: Text(
+                        'Rootfs: ${snap.rootfsDir.isEmpty ? "N/A" : snap.rootfsDir}\n'
+                        'NativeLib: ${snap.nativeLibDir.isEmpty ? "N/A" : snap.nativeLibDir}',
+                        style: const TextStyle(fontSize: 11.5),
+                      ),
+                    ),
+                  ],
                 ),
-                subtitle: const Text('彻底清空 Ubuntu rootfs 与 Veloce Lab，重新执行首次安装'),
-                onTap: _confirmReset,
               ),
-            ),
-          ],
-        );
-      },
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return DefaultTabController(
-      length: 3,
-      child: Scaffold(
-        appBar: AppBar(
-          title: const Text('设置'),
-          bottom: const TabBar(
-            tabs: [
-              Tab(
-                icon: Icon(Icons.hub_outlined, size: 19),
-                text: '渠道与模型',
-              ),
-              Tab(
-                icon: Icon(Icons.auto_awesome_outlined, size: 19),
-                text: '助理管理',
-              ),
-              Tab(
-                icon: Icon(Icons.dns_outlined, size: 19),
-                text: '实例与环境',
+              const _SectionHeader(title: '危险操作'),
+              Card(
+                color: AppTheme.dangerRed.withValues(alpha: 0.08),
+                child: ListTile(
+                  leading: const Icon(Icons.delete_forever_rounded,
+                      color: AppTheme.dangerRed),
+                  title: const Text(
+                    '重置 PRoot 环境',
+                    style: TextStyle(
+                        color: AppTheme.dangerRed, fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: const Text('清空 Ubuntu rootfs 与 Veloce Lab，重新安装'),
+                  onTap: _confirmReset,
+                ),
               ),
             ],
           ),
-        ),
-        body: TabBarView(
-          children: [
-            SettingsChannelsTab(
-              chatController: widget.chatController,
-              instanceController: widget.controller,
-            ),
-            SettingsAgentsTab(
-              chatController: widget.chatController,
-              instanceController: widget.controller,
-            ),
-            _buildInstanceTab(),
-          ],
-        ),
-      ),
+        );
+      },
     );
   }
 }
@@ -634,7 +847,7 @@ class _SectionHeader extends StatelessWidget {
         style: TextStyle(
           fontSize: 12.5,
           fontWeight: FontWeight.w600,
-          color: Colors.white.withValues(alpha: 0.6),
+          color: Colors.white.withValues(alpha: 0.55),
         ),
       ),
     );
