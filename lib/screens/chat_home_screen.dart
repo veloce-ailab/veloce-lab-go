@@ -35,26 +35,71 @@ class ChatHomeScreen extends StatefulWidget {
   State<ChatHomeScreen> createState() => _ChatHomeScreenState();
 }
 
-class _ChatHomeScreenState extends State<ChatHomeScreen> {
+class _ChatHomeScreenState extends State<ChatHomeScreen>
+    with WidgetsBindingObserver {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   final TextEditingController _inputCtrl = TextEditingController();
   final ScrollController _scrollCtrl = ScrollController();
 
+  bool _stickToBottom = true;
+  bool _showScrollToBottomFab = false;
+  String? _lastSessionId;
+  int _lastRenderedSignature = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _scrollCtrl.addListener(_onScroll);
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _scrollCtrl.removeListener(_onScroll);
     _inputCtrl.dispose();
     _scrollCtrl.dispose();
     super.dispose();
   }
 
-  void _scrollToBottom() {
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        widget.instanceController.httpHealthy) {
+      widget.chatController.refreshActiveSession();
+    }
+  }
+
+  void _onScroll() {
+    if (!_scrollCtrl.hasClients) return;
+    final maxExtent = _scrollCtrl.position.maxScrollExtent;
+    final distanceFromBottom = maxExtent - _scrollCtrl.offset;
+    final nearBottom = distanceFromBottom <= 100;
+    if (nearBottom != _stickToBottom) {
+      _stickToBottom = nearBottom;
+    }
+    final shouldShowFab = distanceFromBottom > 180;
+    if (shouldShowFab != _showScrollToBottomFab && mounted) {
+      setState(() => _showScrollToBottomFab = shouldShowFab);
+    }
+  }
+
+  void _scrollToBottom({bool force = false, bool jump = false}) {
+    if (!force && !_stickToBottom) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scrollCtrl.hasClients) {
+      if (!_scrollCtrl.hasClients) return;
+      final target = _scrollCtrl.position.maxScrollExtent;
+      if (jump) {
+        _scrollCtrl.jumpTo(target);
+      } else {
         _scrollCtrl.animateTo(
-          _scrollCtrl.position.maxScrollExtent,
+          target,
           duration: const Duration(milliseconds: 220),
           curve: Curves.easeOut,
         );
+      }
+      if (_showScrollToBottomFab && mounted) {
+        setState(() => _showScrollToBottomFab = false);
       }
     });
   }
@@ -365,9 +410,10 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
       return;
     }
     _inputCtrl.clear();
-    _scrollToBottom();
+    _stickToBottom = true;
+    _scrollToBottom(force: true);
     await widget.chatController.sendMessage(text);
-    _scrollToBottom();
+    _scrollToBottom(force: true);
   }
 
   @override
@@ -390,8 +436,28 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
                 ? AppTheme.warningAmber
                 : Colors.white38;
 
-        if (chat.isStreaming) {
-          _scrollToBottom();
+        final switchedSession = session?.id != _lastSessionId;
+        if (switchedSession) {
+          _lastSessionId = session?.id;
+          _stickToBottom = true;
+        }
+
+        final sig = Object.hash(
+          session?.id,
+          messages.length,
+          messages.isNotEmpty ? messages.last.content.length : 0,
+          messages.isNotEmpty ? messages.last.timeline.length : 0,
+          chat.isStreaming,
+          chat.streamingContent.length,
+          chat.streamingTimeline.length,
+          chat.pendingApprovals.length,
+        );
+        if (sig != _lastRenderedSignature) {
+          _lastRenderedSignature = sig;
+          _scrollToBottom(
+            force: switchedSession,
+            jump: switchedSession || chat.isStreaming,
+          );
         }
 
         return Scaffold(
@@ -544,39 +610,64 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
 
               // Main Message Area
               Expanded(
-                child: chat.isLoadingSession
-                    ? const Center(child: CircularProgressIndicator())
-                    : (messages.isEmpty && !chat.isStreaming)
-                        ? _EmptyChatWelcome(
-                            workspacePath: chat.effectiveWorkspacePath,
-                            modelName: chat.selectedModel,
-                            channelName: chat.selectedChannel?.name ?? '',
-                            onPromptTap: (prompt) {
-                              _inputCtrl.text = prompt;
-                            },
-                            onOpenWebUi: widget.onOpenWebUi,
-                          )
-                        : ListView.builder(
-                            controller: _scrollCtrl,
-                            padding: const EdgeInsets.fromLTRB(12, 12, 12, 16),
-                            itemCount:
-                                messages.length + (chat.isStreaming ? 1 : 0),
-                            itemBuilder: (context, index) {
-                              if (index < messages.length) {
-                                final m = messages[index];
-                                return _MessageBubble(
-                                  message: m,
-                                  onRestart: m.id.startsWith('local_')
-                                      ? null
-                                      : () => chat.restartFromMessage(m.id),
-                                );
-                              }
-                              return _StreamingAssistantBubble(
-                                statusText: chat.streamingStatus,
-                                timeline: chat.streamingTimeline,
-                              );
-                            },
-                          ),
+                child: Stack(
+                  children: [
+                    chat.isLoadingSession
+                        ? const Center(child: CircularProgressIndicator())
+                        : (messages.isEmpty && !chat.isStreaming)
+                            ? _EmptyChatWelcome(
+                                workspacePath: chat.effectiveWorkspacePath,
+                                modelName: chat.selectedModel,
+                                channelName: chat.selectedChannel?.name ?? '',
+                                onPromptTap: (prompt) {
+                                  _inputCtrl.text = prompt;
+                                },
+                                onOpenWebUi: widget.onOpenWebUi,
+                              )
+                            : RefreshIndicator(
+                                onRefresh: chat.refreshActiveSession,
+                                child: ListView.builder(
+                                  controller: _scrollCtrl,
+                                  physics:
+                                      const AlwaysScrollableScrollPhysics(),
+                                  padding:
+                                      const EdgeInsets.fromLTRB(12, 12, 12, 16),
+                                  itemCount: messages.length +
+                                      (chat.isStreaming ? 1 : 0),
+                                  itemBuilder: (context, index) {
+                                    if (index < messages.length) {
+                                      final m = messages[index];
+                                      return _MessageBubble(
+                                        message: m,
+                                        onRestart: m.id.startsWith('local_')
+                                            ? null
+                                            : () =>
+                                                chat.restartFromMessage(m.id),
+                                      );
+                                    }
+                                    return _StreamingAssistantBubble(
+                                      statusText: chat.streamingStatus,
+                                      timeline: chat.streamingTimeline,
+                                    );
+                                  },
+                                ),
+                              ),
+                    if (_showScrollToBottomFab && messages.isNotEmpty)
+                      Positioned(
+                        right: 14,
+                        bottom: 12,
+                        child: FloatingActionButton.small(
+                          heroTag: 'scroll_to_bottom',
+                          tooltip: '滚动到底部',
+                          onPressed: () {
+                            _stickToBottom = true;
+                            _scrollToBottom(force: true);
+                          },
+                          child: const Icon(Icons.keyboard_arrow_down_rounded),
+                        ),
+                      ),
+                  ],
+                ),
               ),
 
               // Bottom Permission Approval Bar (shown when tools/commands request approval)

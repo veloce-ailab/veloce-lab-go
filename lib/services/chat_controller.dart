@@ -51,6 +51,7 @@ class ChatController extends ChangeNotifier {
 
   StreamSubscription<ChatStreamEvent>? _streamSub;
   Timer? _approvalPollTimer;
+  Timer? _autoRefreshTimer;
 
   ChatController({required this.instanceController}) {
     _api = VeloceApiClient(
@@ -58,6 +59,7 @@ class ChatController extends ChangeNotifier {
       bearerToken: instanceController.config.remoteApiToken,
     );
     instanceController.addListener(_onInstanceChanged);
+    _startAutoRefreshLoop();
   }
 
   VeloceApiClient get api => _api;
@@ -943,8 +945,69 @@ class ChatController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _startAutoRefreshLoop() {
+    _autoRefreshTimer?.cancel();
+    _autoRefreshTimer = Timer.periodic(const Duration(seconds: 3), (_) {
+      if (!instanceController.httpHealthy ||
+          _isStreaming ||
+          _isLoadingData ||
+          _isLoadingSession ||
+          _authRequired) {
+        return;
+      }
+      if (_activeSession != null) {
+        unawaited(_silentRefreshActiveSession());
+      }
+    });
+  }
+
+  Future<void> _silentRefreshActiveSession() async {
+    final current = _activeSession;
+    if (current == null || current.id.isEmpty) return;
+    try {
+      final detail = await _api.getSession(current.id);
+      final runIdToCheck =
+          _activeRunId.isNotEmpty ? _activeRunId : detail.latestRunId;
+      final approvals = runIdToCheck.isNotEmpty
+          ? await _api
+              .fetchPendingApprovals(runIdToCheck)
+              .catchError((_) => _pendingApprovals)
+          : const <PendingApprovalTask>[];
+
+      final prevLast =
+          current.messages.isNotEmpty ? current.messages.last : null;
+      final nextLast = detail.messages.isNotEmpty ? detail.messages.last : null;
+
+      final messagesChanged =
+          current.messages.length != detail.messages.length ||
+              prevLast?.id != nextLast?.id ||
+              prevLast?.content != nextLast?.content ||
+              prevLast?.operations.length != nextLast?.operations.length ||
+              prevLast?.timeline.length != nextLast?.timeline.length ||
+              current.title != detail.title;
+
+      final approvalsChanged =
+          approvals.length != _pendingApprovals.length ||
+              approvals
+                  .any((a) => !_pendingApprovals.any((p) => p.id == a.id));
+
+      if (messagesChanged || approvalsChanged) {
+        _activeSession = detail;
+        _pendingApprovals = approvals;
+        if (messagesChanged) {
+          _usage = await _api
+              .fetchSessionUsage(current.id)
+              .catchError((_) => _usage);
+          _sessions = await _api.fetchSessions().catchError((_) => _sessions);
+        }
+        notifyListeners();
+      }
+    } catch (_) {}
+  }
+
   @override
   void dispose() {
+    _autoRefreshTimer?.cancel();
     _stopApprovalPolling();
     _streamSub?.cancel();
     instanceController.removeListener(_onInstanceChanged);
