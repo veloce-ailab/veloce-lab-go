@@ -321,7 +321,7 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
           children: [
             TextField(
               controller: userCtrl,
-              decoration: const InputDecoration(labelText: '用户名'),
+              decoration: const InputDecoration(labelText: '用户名或邮箱'),
             ),
             const SizedBox(height: 10),
             TextField(
@@ -351,7 +351,10 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
     passCtrl.dispose();
     if (ok == false && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('登录失败，请检查用户名或密码')),
+        SnackBar(
+          content: Text(
+              widget.chatController.errorMessage ?? '登录失败，请检查用户名或密码'),
+        ),
       );
     }
   }

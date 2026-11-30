@@ -26,6 +26,15 @@ class VeloceApiClient {
 
   void setCookieHeader(String? value) {
     _cookieHeader = value;
+    _cookies.clear();
+    if (value != null && value.isNotEmpty) {
+      for (final part in value.split(';')) {
+        final eq = part.indexOf('=');
+        if (eq > 0) {
+          _cookies[part.substring(0, eq).trim()] = part.substring(eq + 1).trim();
+        }
+      }
+    }
   }
 
   bool get hasSessionCookie =>
@@ -47,15 +56,29 @@ class VeloceApiClient {
     return h;
   }
 
+  final Map<String, String> _cookies = {};
+
   void _captureCookies(http.BaseResponse resp) {
     final raw = resp.headers['set-cookie'];
     if (raw == null || raw.isEmpty) return;
-    final parts = raw.split(',').map((segment) {
+    // Split multiple Set-Cookie headers safely without breaking on commas inside
+    // `Expires=Mon, 30 Nov 2026 ...` date values.
+    final parts = raw.split(RegExp(r',(?=\s*[A-Za-z0-9_\-]+=)'));
+    for (final segment in parts) {
       final semi = segment.indexOf(';');
-      return (semi >= 0 ? segment.substring(0, semi) : segment).trim();
-    }).where((p) => p.contains('='));
-    if (parts.isNotEmpty) {
-      _cookieHeader = parts.join('; ');
+      final pair = (semi >= 0 ? segment.substring(0, semi) : segment).trim();
+      final eq = pair.indexOf('=');
+      if (eq > 0) {
+        final name = pair.substring(0, eq).trim();
+        final value = pair.substring(eq + 1).trim();
+        if (name.isNotEmpty) {
+          _cookies[name] = value;
+        }
+      }
+    }
+    if (_cookies.isNotEmpty) {
+      _cookieHeader =
+          _cookies.entries.map((e) => '${e.key}=${e.value}').join('; ');
     }
   }
 
@@ -83,14 +106,28 @@ class VeloceApiClient {
     return jsonDecode(text);
   }
 
-  Future<bool> login(String username, String password) async {
+  Future<bool> login(String identifier, String password) async {
     final resp = await _client.post(
-      _uri('/auth/login'),
+      _uri('/auth/password/login'),
       headers: _headers(),
-      body: jsonEncode({'username': username, 'password': password}),
+      body: jsonEncode({
+        'identifier': identifier,
+        'password': password,
+      }),
     );
     _captureCookies(resp);
-    return resp.statusCode >= 200 && resp.statusCode < 400;
+    if (resp.statusCode >= 200 && resp.statusCode < 300) {
+      return true;
+    }
+    final text = utf8.decode(resp.bodyBytes, allowMalformed: true);
+    String detail = 'HTTP ${resp.statusCode}';
+    try {
+      final obj = jsonDecode(text);
+      if (obj is Map && obj['error'] != null) {
+        detail = obj['error'].toString();
+      }
+    } catch (_) {}
+    throw Exception(detail);
   }
 
   Future<List<ChannelCatalogItem>> fetchCatalog() async {
