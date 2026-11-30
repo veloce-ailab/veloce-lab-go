@@ -37,6 +37,7 @@ object ProotRuntimeBus {
     @Volatile var currentPid: Long = -1L
     @Volatile var currentPort: Int = 3000
     @Volatile var currentMode: String = "dev"
+    @Volatile var currentEngine: String = "tawcroot"
     @Volatile var startedAtMs: Long = 0L
 
     fun addLogListener(listener: LogListener) {
@@ -89,6 +90,7 @@ class ProotForegroundService : Service() {
         const val EXTRA_PORT = "port"
         const val EXTRA_MODE = "mode"
         const val EXTRA_BIND_SDCARD = "bind_sdcard"
+        const val EXTRA_USE_PROOT_COMPAT = "use_proot_compat"
         const val EXTRA_TITLE = "title"
         const val EXTRA_CONTENT = "content"
     }
@@ -163,22 +165,28 @@ class ProotForegroundService : Service() {
                 val port = intent?.getIntExtra(EXTRA_PORT, 3000) ?: 3000
                 val mode = intent?.getStringExtra(EXTRA_MODE) ?: "dev"
                 val bindSdcard = intent?.getBooleanExtra(EXTRA_BIND_SDCARD, false) ?: false
+                val useProotCompat = intent?.getBooleanExtra(EXTRA_USE_PROOT_COMPAT, false) ?: false
 
                 startInForeground(
                     buildNotification(
                         title = "Veloce Lab Go · 启动中",
-                        content = "正在 PRoot 容器内启动服务端 (127.0.0.1:$port)...",
+                        content = "正在容器内启动服务端 (127.0.0.1:$port)...",
                         showStopAction = true
                     )
                 )
-                startServerProcess(port, mode, bindSdcard)
+                startServerProcess(port, mode, bindSdcard, useProotCompat)
                 return START_STICKY
             }
         }
         return START_NOT_STICKY
     }
 
-    private fun startServerProcess(port: Int, mode: String, bindSdcard: Boolean) {
+    private fun startServerProcess(
+        port: Int,
+        mode: String,
+        bindSdcard: Boolean,
+        useProotCompat: Boolean
+    ) {
         if (ProotRuntimeBus.isRunning && serverProcess?.isAlive == true) {
             ProotRuntimeBus.emitLog("system", "Veloce Lab 服务已在运行 (PID: ${ProotRuntimeBus.currentPid})")
             updateRunningNotification()
@@ -190,22 +198,27 @@ class ProotForegroundService : Service() {
         executor.execute {
             val env = ProotEnvironment(applicationContext)
             try {
+                val engine = env.resolveEngine(useProotCompat)
+                val engineLabel = if (engine == "tawcroot") "tawcroot" else "PRoot (兼容模式)"
                 ProotRuntimeBus.currentPort = port
                 ProotRuntimeBus.currentMode = mode
+                ProotRuntimeBus.currentEngine = engine
                 ProotRuntimeBus.emitState(
                     mapOf(
                         "type" to "server",
                         "status" to "starting",
                         "port" to port,
                         "mode" to mode,
-                        "message" to "正在 PRoot 环境中启动 Veloce Lab..."
+                        "engine" to engine,
+                        "message" to "正在使用 $engineLabel 启动 Veloce Lab..."
                     )
                 )
 
                 val pb = env.buildProotProcessBuilder(
                     command = listOf("/usr/local/bin/veloce-start.sh", port.toString(), mode),
                     workDir = "/opt/veloce-lab",
-                    bindSdcard = bindSdcard
+                    bindSdcard = bindSdcard,
+                    useProotCompat = useProotCompat
                 )
                 val process = pb.start()
                 serverProcess = process
@@ -217,7 +230,7 @@ class ProotForegroundService : Service() {
 
                 startNotificationTicker()
                 updateRunningNotification()
-                ProotRuntimeBus.emitLog("system", "PRoot 服务进程已启动 (PID: $pid, 端口: $port, 模式: $mode)")
+                ProotRuntimeBus.emitLog("system", "容器服务进程已启动 (引擎: $engineLabel, PID: $pid, 端口: $port, 模式: $mode)")
                 ProotRuntimeBus.emitState(
                     mapOf(
                         "type" to "server",
@@ -226,6 +239,7 @@ class ProotForegroundService : Service() {
                         "pid" to pid,
                         "port" to port,
                         "mode" to mode,
+                        "engine" to engine,
                         "uptimeMs" to 0L
                     )
                 )
@@ -334,7 +348,7 @@ class ProotForegroundService : Service() {
         val m = (uptimeSec % 3600) / 60
         val uptimeText = if (h > 0) "${h}h ${m}m" else "${m}m"
         updateNotification(
-            title = "Veloce Lab 运行中 · 保活已开启",
+            title = "Veloce Lab 运行中 · ${ProotRuntimeBus.currentEngine}",
             content = "127.0.0.1:${ProotRuntimeBus.currentPort} · ${ProotRuntimeBus.currentMode.uppercase()} · 已运行 $uptimeText",
             showStopAction = true
         )

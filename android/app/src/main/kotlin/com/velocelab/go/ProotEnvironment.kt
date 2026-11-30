@@ -21,6 +21,7 @@ data class BootstrapConfig(
     val port: Int = 3000,
     val runMode: String = "dev",
     val bindSdcard: Boolean = false,
+    val useProotCompat: Boolean = false,
     val customRootfsUrl: String? = null,
     val nodeVersion: String = "24.9.0"
 )
@@ -34,6 +35,7 @@ class ProotEnvironment(private val context: Context) {
     val cacheDir: File = File(context.cacheDir, "proot-cache")
 
     val nativeLibDir: File = File(context.applicationInfo.nativeLibraryDir)
+    val tawcrootBinary: File = File(nativeLibDir, "libtawcroot.so")
     val prootBinary: File = File(nativeLibDir, "libproot.so")
     val prootLoader: File = File(nativeLibDir, "libproot-loader.so")
 
@@ -61,8 +63,24 @@ class ProotEnvironment(private val context: Context) {
         }
     }
 
+    fun isTawcrootBinaryAvailable(): Boolean {
+        return tawcrootBinary.exists() && tawcrootBinary.canExecute()
+    }
+
     fun isProotBinaryAvailable(): Boolean {
         return prootBinary.exists() && prootBinary.canExecute()
+    }
+
+    fun isAnyContainerRuntimeAvailable(): Boolean {
+        return isTawcrootBinaryAvailable() || isProotBinaryAvailable()
+    }
+
+    fun resolveEngine(useProotCompat: Boolean): String {
+        return if (!useProotCompat && isTawcrootBinaryAvailable()) {
+            "tawcroot"
+        } else {
+            "proot"
+        }
     }
 
     fun isRootfsInstalled(): Boolean {
@@ -615,16 +633,25 @@ class ProotEnvironment(private val context: Context) {
         applyMode(updateScript, 0b111_101_101)
     }
 
+    private fun shellQuote(arg: String): String {
+        return "'${arg.replace("'", "'\\''")}'"
+    }
+
     fun buildProotProcessBuilder(
         command: List<String>,
         workDir: String = "/root",
-        bindSdcard: Boolean = false
+        bindSdcard: Boolean = false,
+        useProotCompat: Boolean = false
     ): ProcessBuilder {
         ensureBaseDirectories()
 
+        if (!useProotCompat && isTawcrootBinaryAvailable()) {
+            return buildTawcrootProcessBuilder(command, workDir, bindSdcard)
+        }
+
         if (!isProotBinaryAvailable()) {
             throw IllegalStateException(
-                "未找到 libproot.so (${prootBinary.absolutePath})。请运行 scripts/fetch_proot_libs.sh 拉取 PRoot 原生库后再构建 APK。"
+                "未找到容器运行时二进制 (libtawcroot.so / libproot.so)。请运行 scripts/fetch_proot_libs.sh 拉取原生库后再构建 APK。"
             )
         }
 
@@ -674,6 +701,55 @@ class ProotEnvironment(private val context: Context) {
         if (prootLoader.exists()) {
             env["PROOT_LOADER"] = prootLoader.absolutePath
         }
+        return pb
+    }
+
+    private fun buildTawcrootProcessBuilder(
+        command: List<String>,
+        workDir: String,
+        bindSdcard: Boolean
+    ): ProcessBuilder {
+        val args = mutableListOf(
+            tawcrootBinary.absolutePath,
+            "-r", rootfsDir.absolutePath,
+            "-b", "/dev:/dev",
+            "-b", "/proc:/proc",
+            "-b", "/sys:/sys",
+            "-b", "${File(fakeProcDir, "stat").absolutePath}:/proc/stat:ro",
+            "-b", "${File(fakeProcDir, "loadavg").absolutePath}:/proc/loadavg:ro",
+            "-b", "${File(fakeProcDir, "uptime").absolutePath}:/proc/uptime:ro",
+            "-b", "${File(fakeProcDir, "version").absolutePath}:/proc/version:ro",
+            "-b", "${File(fakeProcDir, "vmstat").absolutePath}:/proc/vmstat:ro",
+            "-b", "${File(rootfsDir, "tmp").absolutePath}:/dev/shm"
+        )
+
+        if (bindSdcard) {
+            val sdcard = File("/sdcard")
+            if (sdcard.exists()) {
+                args.add("-b")
+                args.add("/sdcard:/sdcard")
+            }
+        }
+
+        // tawcroot production CLI: tawcroot [-s] -r ROOTFS [-b SRC:DST[:ro]]... -- CMD [ARGS...]
+        // tawcroot does not have a -w workdir flag, so wrap with /bin/bash -lc "cd ... && exec ...".
+        val quotedCmd = command.joinToString(" ") { shellQuote(it) }
+        val wrappedScript = "cd ${shellQuote(workDir)} && exec $quotedCmd"
+        args.add("--")
+        args.add("/bin/bash")
+        args.add("-lc")
+        args.add(wrappedScript)
+
+        val pb = ProcessBuilder(args)
+        pb.redirectErrorStream(false)
+        val env = pb.environment()
+        env.clear()
+        env["HOME"] = "/root"
+        env["USER"] = "root"
+        env["TERM"] = "xterm-256color"
+        env["LANG"] = "C.UTF-8"
+        env["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        env["COREPACK_ENABLE_DOWNLOAD_PROMPT"] = "0"
         return pb
     }
 

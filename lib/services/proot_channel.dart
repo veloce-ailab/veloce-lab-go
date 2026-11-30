@@ -82,14 +82,16 @@ class ProotChannel {
     required int port,
     required String mode,
     required bool bindSdcard,
+    bool useProotCompat = false,
   }) async {
     if (!isSupportedPlatform) {
-      throw UnsupportedError('PRoot 服务仅支持在 Android 设备上启动');
+      throw UnsupportedError('容器服务仅支持在 Android 设备上启动');
     }
     await _method.invokeMethod<bool>('startServer', {
       'port': port,
       'mode': mode,
       'bindSdcard': bindSdcard,
+      'useProotCompat': useProotCompat,
     });
   }
 
@@ -102,11 +104,12 @@ class ProotChannel {
     String command, {
     String workDir = '/opt/veloce-lab',
     bool bindSdcard = false,
+    bool useProotCompat = false,
   }) async {
     if (!isSupportedPlatform) {
       return const CommandExecResult(
         exitCode: 1,
-        output: '当前非 Android 平台，无法调用 PRoot 环境。',
+        output: '当前非 Android 平台，无法调用容器环境。',
       );
     }
     final res = await _method.invokeMethod<Map<dynamic, dynamic>>(
@@ -115,6 +118,7 @@ class ProotChannel {
         'command': command,
         'workDir': workDir,
         'bindSdcard': bindSdcard,
+        'useProotCompat': useProotCompat,
       },
     );
     return CommandExecResult(
@@ -123,7 +127,10 @@ class ProotChannel {
     );
   }
 
-  Future<CommandExecResult> updateVeloceLab({bool bindSdcard = false}) async {
+  Future<CommandExecResult> updateVeloceLab({
+    bool bindSdcard = false,
+    bool useProotCompat = false,
+  }) async {
     if (!isSupportedPlatform) {
       return const CommandExecResult(
         exitCode: 1,
@@ -132,7 +139,10 @@ class ProotChannel {
     }
     final res = await _method.invokeMethod<Map<dynamic, dynamic>>(
       'updateVeloceLab',
-      {'bindSdcard': bindSdcard},
+      {
+        'bindSdcard': bindSdcard,
+        'useProotCompat': useProotCompat,
+      },
     );
     return CommandExecResult(
       exitCode: (res?['exitCode'] as num?)?.toInt() ?? -1,
@@ -140,7 +150,10 @@ class ProotChannel {
     );
   }
 
-  Future<CommandExecResult> buildVeloceLab({bool bindSdcard = false}) async {
+  Future<CommandExecResult> buildVeloceLab({
+    bool bindSdcard = false,
+    bool useProotCompat = false,
+  }) async {
     if (!isSupportedPlatform) {
       return const CommandExecResult(
         exitCode: 1,
@@ -149,7 +162,10 @@ class ProotChannel {
     }
     final res = await _method.invokeMethod<Map<dynamic, dynamic>>(
       'buildVeloceLab',
-      {'bindSdcard': bindSdcard},
+      {
+        'bindSdcard': bindSdcard,
+        'useProotCompat': useProotCompat,
+      },
     );
     return CommandExecResult(
       exitCode: (res?['exitCode'] as num?)?.toInt() ?? -1,

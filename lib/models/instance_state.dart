@@ -51,6 +51,7 @@ class AppConfig {
   final bool autoStart;
   final bool autoOpenWorkspace;
   final bool bindSdcard;
+  final bool useProotCompat;
   final String customRootfsUrl;
 
   const AppConfig({
@@ -65,6 +66,7 @@ class AppConfig {
     this.autoStart = true,
     this.autoOpenWorkspace = true,
     this.bindSdcard = false,
+    this.useProotCompat = false,
     this.customRootfsUrl = '',
   });
 
@@ -101,6 +103,7 @@ class AppConfig {
     bool? autoStart,
     bool? autoOpenWorkspace,
     bool? bindSdcard,
+    bool? useProotCompat,
     String? customRootfsUrl,
   }) {
     return AppConfig(
@@ -115,6 +118,7 @@ class AppConfig {
       autoStart: autoStart ?? this.autoStart,
       autoOpenWorkspace: autoOpenWorkspace ?? this.autoOpenWorkspace,
       bindSdcard: bindSdcard ?? this.bindSdcard,
+      useProotCompat: useProotCompat ?? this.useProotCompat,
       customRootfsUrl: customRootfsUrl ?? this.customRootfsUrl,
     );
   }
@@ -126,12 +130,15 @@ class AppConfig {
         'port': port,
         'runMode': runMode,
         'bindSdcard': bindSdcard,
+        'useProotCompat': useProotCompat,
         if (customRootfsUrl.isNotEmpty) 'customRootfsUrl': customRootfsUrl,
       };
 }
 
 class EnvironmentSnapshot {
+  final bool tawcrootBinaryReady;
   final bool prootBinaryReady;
+  final String activeEngine;
   final bool rootfsInstalled;
   final bool nodeInstalled;
   final bool veloceInstalled;
@@ -148,7 +155,9 @@ class EnvironmentSnapshot {
   final bool notificationsEnabled;
 
   const EnvironmentSnapshot({
+    this.tawcrootBinaryReady = false,
     this.prootBinaryReady = false,
+    this.activeEngine = 'tawcroot',
     this.rootfsInstalled = false,
     this.nodeInstalled = false,
     this.veloceInstalled = false,
@@ -165,12 +174,16 @@ class EnvironmentSnapshot {
     this.notificationsEnabled = true,
   });
 
+  bool get anyContainerBinaryReady => tawcrootBinaryReady || prootBinaryReady;
+
   bool get isFullyInstalled =>
       rootfsInstalled && nodeInstalled && veloceInstalled;
 
   factory EnvironmentSnapshot.fromMap(Map<dynamic, dynamic> map) {
     return EnvironmentSnapshot(
+      tawcrootBinaryReady: (map['tawcrootBinaryReady'] as bool?) ?? false,
       prootBinaryReady: (map['prootBinaryReady'] as bool?) ?? false,
+      activeEngine: (map['activeEngine'] as String?) ?? 'tawcroot',
       rootfsInstalled: (map['rootfsInstalled'] as bool?) ?? false,
       nodeInstalled: (map['nodeInstalled'] as bool?) ?? false,
       veloceInstalled: (map['veloceInstalled'] as bool?) ?? false,

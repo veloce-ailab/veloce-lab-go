@@ -116,7 +116,9 @@ class MainActivity : FlutterActivity() {
                 workerExecutor.execute {
                     val env = ProotEnvironment(applicationContext)
                     val status = mapOf(
+                        "tawcrootBinaryReady" to env.isTawcrootBinaryAvailable(),
                         "prootBinaryReady" to env.isProotBinaryAvailable(),
+                        "activeEngine" to ProotRuntimeBus.currentEngine,
                         "rootfsInstalled" to env.isRootfsInstalled(),
                         "nodeInstalled" to env.isNodeInstalled(),
                         "veloceInstalled" to env.isVeloceInstalled(),
@@ -145,6 +147,7 @@ class MainActivity : FlutterActivity() {
                     port = call.argument<Int>("port") ?: 3000,
                     runMode = call.argument<String>("runMode") ?: "dev",
                     bindSdcard = call.argument<Boolean>("bindSdcard") ?: false,
+                    useProotCompat = call.argument<Boolean>("useProotCompat") ?: false,
                     customRootfsUrl = call.argument<String>("customRootfsUrl")
                 )
                 runBootstrap(config, result)
@@ -154,7 +157,8 @@ class MainActivity : FlutterActivity() {
                 val port = call.argument<Int>("port") ?: 3000
                 val mode = call.argument<String>("mode") ?: "dev"
                 val bindSdcard = call.argument<Boolean>("bindSdcard") ?: false
-                startProotService(port, mode, bindSdcard)
+                val useProotCompat = call.argument<Boolean>("useProotCompat") ?: false
+                startProotService(port, mode, bindSdcard, useProotCompat)
                 result.success(true)
             }
 
@@ -167,15 +171,18 @@ class MainActivity : FlutterActivity() {
                 val command = call.argument<String>("command") ?: ""
                 val workDir = call.argument<String>("workDir") ?: "/opt/veloce-lab"
                 val bindSdcard = call.argument<Boolean>("bindSdcard") ?: false
-                execInProot(command, workDir, bindSdcard, result)
+                val useProotCompat = call.argument<Boolean>("useProotCompat") ?: false
+                execInProot(command, workDir, bindSdcard, useProotCompat, result)
             }
 
             "updateVeloceLab" -> {
                 val bindSdcard = call.argument<Boolean>("bindSdcard") ?: false
+                val useProotCompat = call.argument<Boolean>("useProotCompat") ?: false
                 execInProot(
                     command = "/usr/local/bin/veloce-update.sh",
                     workDir = "/opt/veloce-lab",
                     bindSdcard = bindSdcard,
+                    useProotCompat = useProotCompat,
                     result = result,
                     keepAliveTitle = "Veloce Lab Go · 正在更新",
                     keepAliveContent = "正在拉取最新代码并按依赖顺序构建..."
@@ -184,12 +191,14 @@ class MainActivity : FlutterActivity() {
 
             "buildVeloceLab" -> {
                 val bindSdcard = call.argument<Boolean>("bindSdcard") ?: false
+                val useProotCompat = call.argument<Boolean>("useProotCompat") ?: false
                 val env = ProotEnvironment(applicationContext)
-                env.writeHelperScripts(BootstrapConfig(bindSdcard = bindSdcard))
+                env.writeHelperScripts(BootstrapConfig(bindSdcard = bindSdcard, useProotCompat = useProotCompat))
                 execInProot(
                     command = "/usr/local/bin/veloce-build.sh",
                     workDir = "/opt/veloce-lab",
                     bindSdcard = bindSdcard,
+                    useProotCompat = useProotCompat,
                     result = result,
                     keepAliveTitle = "Veloce Lab Go · 正在构建",
                     keepAliveContent = "正在按依赖顺序构建 Veloce Lab 工作区..."
@@ -246,12 +255,18 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun startProotService(port: Int, mode: String, bindSdcard: Boolean) {
+    private fun startProotService(
+        port: Int,
+        mode: String,
+        bindSdcard: Boolean,
+        useProotCompat: Boolean
+    ) {
         val intent = Intent(this, ProotForegroundService::class.java).apply {
             action = ProotForegroundService.ACTION_START
             putExtra(ProotForegroundService.EXTRA_PORT, port)
             putExtra(ProotForegroundService.EXTRA_MODE, mode)
             putExtra(ProotForegroundService.EXTRA_BIND_SDCARD, bindSdcard)
+            putExtra(ProotForegroundService.EXTRA_USE_PROOT_COMPAT, useProotCompat)
         }
         ContextCompat.startForegroundService(this, intent)
     }
@@ -332,17 +347,22 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun runBootstrap(config: BootstrapConfig, result: MethodChannel.Result) {
-        startTaskKeepAlive("Veloce Lab Go · 正在初始化", "正在准备 PRoot Ubuntu 26.04 环境...")
+        startTaskKeepAlive("Veloce Lab Go · 正在初始化", "正在准备 Ubuntu 26.04 容器环境...")
         workerExecutor.execute {
             val env = ProotEnvironment(applicationContext)
             try {
                 env.ensureBaseDirectories()
 
-                if (!env.isProotBinaryAvailable()) {
+                if (!env.isAnyContainerRuntimeAvailable()) {
                     throw IllegalStateException(
-                        "未检测到 PRoot 原生二进制 (libproot.so)。请先运行 scripts/fetch_proot_libs.sh 下载 PRoot 库并重新打包 APK。"
+                        "未检测到容器原生二进制 (libtawcroot.so / libproot.so)。请先运行 scripts/fetch_proot_libs.sh 下载原生库并重新打包 APK。"
                     )
                 }
+
+                val engine = env.resolveEngine(config.useProotCompat)
+                ProotRuntimeBus.currentEngine = engine
+                val engineLabel = if (engine == "tawcroot") "tawcroot" else "PRoot (兼容模式)"
+                ProotRuntimeBus.emitLog("system", "本次初始化使用容器引擎: $engineLabel")
 
                 // Step 1: Download & extract Ubuntu 26.04 rootfs
                 if (!env.isRootfsInstalled()) {
@@ -368,14 +388,15 @@ class MainActivity : FlutterActivity() {
                     ProotRuntimeBus.emitLog("system", "检测到已有 Ubuntu rootfs，跳过下载与解压")
                 }
 
-                // Step 2: Install Node.js 24 LTS + git + build-essential + corepack inside PRoot
+                // Step 2: Install Node.js 24 LTS + git + build-essential + corepack inside container
                 if (!env.isNodeInstalled()) {
-                    emitSetupProgress("installingNode", 50, "正在 PRoot 内安装 Node.js 24 LTS、Git 与构建依赖...")
+                    emitSetupProgress("installingNode", 50, "正在使用 $engineLabel 安装 Node.js 24 LTS、Git 与构建依赖...")
                     val code = runProotCommandSync(
                         env = env,
                         command = listOf("/bin/bash", "/usr/local/bin/veloce-install-runtime.sh"),
                         workDir = "/root",
-                        bindSdcard = config.bindSdcard
+                        bindSdcard = config.bindSdcard,
+                        useProotCompat = config.useProotCompat
                     )
                     if (code != 0) {
                         throw IllegalStateException("安装 Node.js 运行时失败 (exitCode=$code)")
@@ -390,13 +411,14 @@ class MainActivity : FlutterActivity() {
                     env = env,
                     command = listOf("/bin/bash", "/usr/local/bin/veloce-install-app.sh"),
                     workDir = "/root",
-                    bindSdcard = config.bindSdcard
+                    bindSdcard = config.bindSdcard,
+                    useProotCompat = config.useProotCompat
                 )
                 if (appCode != 0) {
                     throw IllegalStateException("安装 Veloce Lab 依赖失败 (exitCode=$appCode)")
                 }
 
-                emitSetupProgress("ready", 100, "PRoot 环境与 Veloce Lab 安装完成！")
+                emitSetupProgress("ready", 100, "容器环境与 Veloce Lab 安装完成！")
                 mainHandler.post { result.success(true) }
             } catch (e: Throwable) {
                 ProotRuntimeBus.emitLog("stderr", "初始化失败: ${e.message}")
@@ -412,12 +434,13 @@ class MainActivity : FlutterActivity() {
         command: String,
         workDir: String,
         bindSdcard: Boolean,
+        useProotCompat: Boolean,
         result: MethodChannel.Result,
         keepAliveTitle: String? = null,
         keepAliveContent: String? = null
     ) {
         if (keepAliveTitle != null) {
-            startTaskKeepAlive(keepAliveTitle, keepAliveContent ?: "正在执行 PRoot 任务...")
+            startTaskKeepAlive(keepAliveTitle, keepAliveContent ?: "正在执行容器任务...")
         }
         workerExecutor.execute {
             val env = ProotEnvironment(applicationContext)
@@ -427,7 +450,8 @@ class MainActivity : FlutterActivity() {
                 val pb = env.buildProotProcessBuilder(
                     command = listOf("/bin/bash", "-lc", command),
                     workDir = workDir,
-                    bindSdcard = bindSdcard
+                    bindSdcard = bindSdcard,
+                    useProotCompat = useProotCompat
                 )
                 pb.redirectErrorStream(true)
                 val proc = pb.start()
@@ -463,12 +487,13 @@ class MainActivity : FlutterActivity() {
         env: ProotEnvironment,
         command: List<String>,
         workDir: String,
-        bindSdcard: Boolean
+        bindSdcard: Boolean,
+        useProotCompat: Boolean
     ): Int {
-        val pb = env.buildProotProcessBuilder(command, workDir, bindSdcard)
+        val pb = env.buildProotProcessBuilder(command, workDir, bindSdcard, useProotCompat)
         pb.redirectErrorStream(true)
         val proc = pb.start()
-        BufferedReader(InputStreamReader(proc.inputStream)).use { reader ->
+        BufferedReader(InputStreamReader(proc.inputStream, Charsets.UTF_8)).use { reader ->
             var line: String? = reader.readLine()
             while (line != null) {
                 ProotRuntimeBus.emitLog("stdout", line)

@@ -104,9 +104,9 @@ class SettingsScreen extends StatelessWidget {
                     _CategoryTile(
                       icon: Icons.dns_outlined,
                       iconColor: AppTheme.successGreen,
-                      title: 'PRoot 环境与构建',
+                      title: '容器环境与构建',
                       subtitle:
-                          '模式: ${cfg.runMode.toUpperCase()} · 手动构建、yumeri.json 与环境重置',
+                          '引擎: ${cfg.useProotCompat || !snap.tawcrootBinaryReady ? "PRoot 兼容模式" : "tawcroot"} · 模式: ${cfg.runMode.toUpperCase()}',
                       onTap: () => _push(
                         context,
                         _ProotEnvSettingsPage(
@@ -638,11 +638,76 @@ class _ProotEnvSettingsPageState extends State<_ProotEnvSettingsPage> {
         final cfg = widget.controller.config;
         final snap = widget.controller.snapshot;
 
+        final effectiveEngine =
+            (!cfg.useProotCompat && snap.tawcrootBinaryReady)
+                ? 'tawcroot'
+                : 'PRoot';
+
         return Scaffold(
-          appBar: AppBar(title: const Text('PRoot 环境与构建')),
+          appBar: AppBar(title: const Text('容器环境与构建')),
           body: ListView(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
             children: [
+              const _SectionHeader(title: '容器运行引擎'),
+              Card(
+                child: Column(
+                  children: [
+                    ListTile(
+                      leading: Icon(
+                        effectiveEngine == 'tawcroot'
+                            ? Icons.bolt_rounded
+                            : Icons.layers_outlined,
+                        color: effectiveEngine == 'tawcroot'
+                            ? AppTheme.successGreen
+                            : AppTheme.warningAmber,
+                      ),
+                      title: Text(
+                        effectiveEngine == 'tawcroot'
+                            ? '当前引擎：tawcroot（默认高性能）'
+                            : '当前引擎：PRoot（兼容模式）',
+                      ),
+                      subtitle: Text(
+                        snap.tawcrootBinaryReady
+                            ? '基于 systrap 的免 Root 容器方案，文件系统与进程开销远低于 PRoot'
+                            : '当前设备架构 (${snap.arch}) 未内置 tawcroot，已自动回退 PRoot',
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    SwitchListTile(
+                      title: const Text('兼容模式（切换回 PRoot 引擎）'),
+                      subtitle: Text(
+                        cfg.useProotCompat
+                            ? '已开启：将使用 PRoot 兼容引擎运行（重启服务端生效）'
+                            : '已关闭：优先使用 tawcroot 方案；如遇设备内核不兼容可开启此项',
+                      ),
+                      value: cfg.useProotCompat,
+                      onChanged: (v) async {
+                        await widget.controller
+                            .updateConfig(cfg.copyWith(useProotCompat: v));
+                        if (!context.mounted) return;
+                        final isRunning = widget.controller.snapshot.serverRunning;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              v
+                                  ? '已开启 PRoot 兼容模式，重启服务端后生效'
+                                  : '已切回默认 tawcroot 引擎，重启服务端后生效',
+                            ),
+                            action: isRunning
+                                ? SnackBarAction(
+                                    label: '立即重启',
+                                    onPressed: () {
+                                      widget.controller.restartServer();
+                                    },
+                                  )
+                                : null,
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                ),
+              ),
               const _SectionHeader(title: '启动与挂载'),
               Card(
                 child: Column(

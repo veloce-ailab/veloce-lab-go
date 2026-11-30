@@ -116,11 +116,14 @@ class HomeScreen extends StatelessWidget {
                     Expanded(
                       child: _MetricTile(
                         icon: Icons.memory_rounded,
-                        label: 'PRoot 容器',
+                        label: '容器引擎',
                         value: snapshot.rootfsInstalled
-                            ? 'Ubuntu 26.04'
+                            ? ((!controller.config.useProotCompat &&
+                                    snapshot.tawcrootBinaryReady)
+                                ? 'tawcroot'
+                                : 'PRoot 兼容')
                             : '未初始化',
-                        sub: '架构: ${snapshot.arch}',
+                        sub: 'Ubuntu 26.04 · ${snapshot.arch}',
                         accent: snapshot.rootfsInstalled
                             ? AppTheme.successGreen
                             : AppTheme.warningAmber,

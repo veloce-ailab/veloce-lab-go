@@ -226,7 +226,8 @@ class _SetupScreenState extends State<SetupScreen> {
                 ),
                 const SizedBox(height: 20),
 
-                if (!ctrl.isSupportedPlatform || !snapshot.prootBinaryReady)
+                if (!ctrl.isSupportedPlatform ||
+                    !snapshot.anyContainerBinaryReady)
                   Card(
                     color: AppTheme.warningAmber.withValues(alpha: 0.12),
                     child: Padding(
@@ -242,8 +243,8 @@ class _SetupScreenState extends State<SetupScreen> {
                           Expanded(
                             child: Text(
                               !ctrl.isSupportedPlatform
-                                  ? '当前为非 Android 平台，仅可预览界面。请在 Android 设备上安装 APK 以启用 PRoot 环境。'
-                                  : '未检测到 PRoot 原生库 (libproot.so)。构建 APK 前请先运行 scripts/fetch_proot_libs.sh 拉取 PRoot 二进制。',
+                                  ? '当前为非 Android 平台，仅可预览界面。请在 Android 设备上安装 APK 以启用本地 Linux 容器环境。'
+                                  : '未检测到容器原生库 (libtawcroot.so / libproot.so)。构建 APK 前请先运行 scripts/fetch_proot_libs.sh 拉取二进制。',
                               style: const TextStyle(fontSize: 13),
                             ),
                           ),

@@ -141,5 +141,31 @@ install_for_arch() {
 install_for_arch "aarch64" "arm64-v8a"
 install_for_arch "x86_64" "x86_64"
 
+TAWC_APK_URL="${TAWC_APK_URL:-https://github.com/wmww/tawc/releases/download/v7/tawc-v7.apk}"
 echo ""
-echo "Done! PRoot native libraries are ready in $JNILIBS_DIR"
+echo "==> Fetching prebuilt tawcroot binary from $TAWC_APK_URL ..."
+TAWC_APK="$WORK_DIR/tawc.apk"
+if curl -fsSL "$TAWC_APK_URL" -o "$TAWC_APK"; then
+  python3 - "$TAWC_APK" "$JNILIBS_DIR" <<'PY'
+import os, sys, zipfile
+apk_path, jnilibs_dir = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(apk_path, "r") as zf:
+    for name in zf.namelist():
+        if name.endswith("/libtawcroot.so"):
+            parts = name.split("/")
+            if len(parts) >= 3:
+                abi = parts[1]
+                out_dir = os.path.join(jnilibs_dir, abi)
+                os.makedirs(out_dir, exist_ok=True)
+                out_path = os.path.join(out_dir, "libtawcroot.so")
+                with zf.open(name) as src, open(out_path, "wb") as dst:
+                    dst.write(src.read())
+                os.chmod(out_path, 0o755)
+                print(f"    Installed tawcroot to {out_path} ({os.path.getsize(out_path)} bytes)")
+PY
+else
+  echo "Warning: failed to download tawcroot APK; PRoot fallback remains available." >&2
+fi
+
+echo ""
+echo "Done! Container native libraries (tawcroot + PRoot) are ready in $JNILIBS_DIR"

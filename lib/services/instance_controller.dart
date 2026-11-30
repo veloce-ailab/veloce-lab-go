@@ -236,6 +236,7 @@ class InstanceController extends ChangeNotifier {
         port: _config.port,
         mode: _config.runMode,
         bindSdcard: _config.bindSdcard,
+        useProotCompat: _config.useProotCompat,
       );
       _startHealthMonitoring(notifyWhenReady: autoNavigate);
     } catch (e) {
@@ -282,6 +283,7 @@ class InstanceController extends ChangeNotifier {
       return await _channel.execCommand(
         trimmed,
         bindSdcard: _config.bindSdcard,
+        useProotCompat: _config.useProotCompat,
       );
     } finally {
       _isExecutingCommand = false;
@@ -297,6 +299,7 @@ class InstanceController extends ChangeNotifier {
     try {
       final res = await _channel.updateVeloceLab(
         bindSdcard: _config.bindSdcard,
+        useProotCompat: _config.useProotCompat,
       );
       await refreshStatus();
       return res.exitCode == 0;
@@ -317,6 +320,7 @@ class InstanceController extends ChangeNotifier {
     try {
       final res = await _channel.buildVeloceLab(
         bindSdcard: _config.bindSdcard,
+        useProotCompat: _config.useProotCompat,
       );
       await refreshStatus();
       return res.exitCode == 0;
@@ -499,6 +503,7 @@ class InstanceController extends ChangeNotifier {
       autoStart: prefs.getBool('autoStart') ?? true,
       autoOpenWorkspace: prefs.getBool('autoOpenWorkspace') ?? true,
       bindSdcard: prefs.getBool('bindSdcard') ?? false,
+      useProotCompat: prefs.getBool('useProotCompat') ?? false,
       customRootfsUrl: prefs.getString('customRootfsUrl') ?? '',
     );
   }
@@ -516,6 +521,7 @@ class InstanceController extends ChangeNotifier {
     await prefs.setBool('autoStart', c.autoStart);
     await prefs.setBool('autoOpenWorkspace', c.autoOpenWorkspace);
     await prefs.setBool('bindSdcard', c.bindSdcard);
+    await prefs.setBool('useProotCompat', c.useProotCompat);
     await prefs.setString('customRootfsUrl', c.customRootfsUrl);
   }
 
