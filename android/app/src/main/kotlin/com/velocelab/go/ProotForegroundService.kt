@@ -12,8 +12,11 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.system.Os
+import android.system.OsConstants
 import androidx.core.app.NotificationCompat
 import java.io.BufferedReader
+import java.io.File
 import java.io.InputStreamReader
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
@@ -283,19 +286,55 @@ class ProotForegroundService : Service() {
         }
     }
 
+    private fun readProcessGroupId(statPath: String): Int? {
+        return try {
+            val content = File(statPath).readText()
+            val rparen = content.lastIndexOf(')')
+            if (rparen < 0 || rparen + 1 >= content.length) return null
+            val parts = content.substring(rparen + 1).trim().split(Regex("\\s+"))
+            // After "(comm)", index 0 is state, 1 is ppid, 2 is pgrp.
+            parts.getOrNull(2)?.toIntOrNull()
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun signalTawcrootProcessGroup(pid: Long, signal: Int) {
+        if (pid <= 1L) return
+        val p = pid.toInt()
+        if (p == Os.getpid()) return
+        val selfPgrp = readProcessGroupId("/proc/self/stat") ?: return
+        if (selfPgrp == p) return
+        try {
+            Os.kill(-p, signal)
+        } catch (_: Throwable) {
+        }
+    }
+
     private fun stopServerProcess() {
         stopNotificationTicker()
         val process = serverProcess
         serverProcess = null
+        val pid = ProotRuntimeBus.currentPid
+        val wasTawcroot = ProotRuntimeBus.currentEngine == "tawcroot"
         if (process != null) {
             ProotRuntimeBus.emitLog("system", "正在停止 Veloce Lab 服务...")
+            if (wasTawcroot) {
+                signalTawcrootProcessGroup(pid, OsConstants.SIGTERM)
+            }
             try {
                 process.destroy()
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     if (!process.waitFor(3, TimeUnit.SECONDS)) {
+                        if (wasTawcroot) {
+                            signalTawcrootProcessGroup(pid, OsConstants.SIGKILL)
+                        }
                         process.destroyForcibly()
                     }
                 } else {
+                    if (wasTawcroot) {
+                        signalTawcrootProcessGroup(pid, OsConstants.SIGKILL)
+                    }
                     process.destroyForcibly()
                 }
             } catch (_: Throwable) {

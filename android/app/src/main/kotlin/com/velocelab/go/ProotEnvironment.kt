@@ -709,23 +709,24 @@ class ProotEnvironment(private val context: Context) {
         workDir: String,
         bindSdcard: Boolean
     ): ProcessBuilder {
+        File(rootfsDir, "tmp").mkdirs()
+        File(rootfsDir, "dev").mkdirs()
+        File(rootfsDir, "proc").mkdirs()
+        File(rootfsDir, "sys").mkdirs()
+
         val args = mutableListOf(
             tawcrootBinary.absolutePath,
+            "-s",
             "-r", rootfsDir.absolutePath,
             "-b", "/dev:/dev",
             "-b", "/proc:/proc",
-            "-b", "/sys:/sys",
-            "-b", "${File(fakeProcDir, "stat").absolutePath}:/proc/stat:ro",
-            "-b", "${File(fakeProcDir, "loadavg").absolutePath}:/proc/loadavg:ro",
-            "-b", "${File(fakeProcDir, "uptime").absolutePath}:/proc/uptime:ro",
-            "-b", "${File(fakeProcDir, "version").absolutePath}:/proc/version:ro",
-            "-b", "${File(fakeProcDir, "vmstat").absolutePath}:/proc/vmstat:ro",
-            "-b", "${File(rootfsDir, "tmp").absolutePath}:/dev/shm"
+            "-b", "/sys:/sys"
         )
 
         if (bindSdcard) {
             val sdcard = File("/sdcard")
-            if (sdcard.exists()) {
+            if (sdcard.isDirectory && sdcard.canRead()) {
+                File(rootfsDir, "sdcard").mkdirs()
                 args.add("-b")
                 args.add("/sdcard:/sdcard")
             }
@@ -741,6 +742,14 @@ class ProotEnvironment(private val context: Context) {
         args.add(wrappedScript)
 
         val pb = ProcessBuilder(args)
+        val guestWorkDir = File(rootfsDir, workDir.removePrefix("/"))
+        val guestTmpDir = File(rootfsDir, "tmp")
+        val initialCwd = if (guestWorkDir.isDirectory && !isSymlink(guestWorkDir)) {
+            guestWorkDir
+        } else {
+            guestTmpDir
+        }
+        pb.directory(initialCwd)
         pb.redirectErrorStream(false)
         val env = pb.environment()
         env.clear()
@@ -748,6 +757,7 @@ class ProotEnvironment(private val context: Context) {
         env["USER"] = "root"
         env["TERM"] = "xterm-256color"
         env["LANG"] = "C.UTF-8"
+        env["TMPDIR"] = "/tmp"
         env["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
         env["COREPACK_ENABLE_DOWNLOAD_PROMPT"] = "0"
         return pb
