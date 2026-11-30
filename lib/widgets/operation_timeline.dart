@@ -4,8 +4,8 @@ import 'package:flutter_markdown/flutter_markdown.dart';
 import '../models/chat_models.dart';
 import '../theme/app_theme.dart';
 
-/// Renders interleaved text segments and operation/tool/reasoning cards in exact
-/// execution order (e.g., reasoning -> intermediate text -> command -> text -> tool -> final text).
+/// Renders interleaved text segments and compact vertical-rail operation rows
+/// in exact execution order (e.g., command -> thinking -> text -> tool -> final text).
 class ConversationTimelineView extends StatelessWidget {
   final List<TimelineSegment> segments;
   final bool live;
@@ -21,47 +21,68 @@ class ConversationTimelineView extends StatelessWidget {
     if (segments.isEmpty) return const SizedBox.shrink();
 
     final mdStyle = MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
-      p: const TextStyle(fontSize: 14.5, height: 1.5),
+      p: const TextStyle(
+        fontSize: 15,
+        height: 1.6,
+        color: Color(0xFFE6E9F2),
+      ),
+      listBullet: const TextStyle(
+        fontSize: 15,
+        color: Color(0xFFD0D5E4),
+      ),
       code: const TextStyle(
         fontFamily: 'monospace',
-        fontSize: 12.5,
-        backgroundColor: Color(0xFF0A0E17),
+        fontSize: 13,
+        color: Color(0xFFD6DCED),
+        backgroundColor: Color(0xFF232838),
       ),
       codeblockDecoration: BoxDecoration(
-        color: const Color(0xFF0A0E17),
-        borderRadius: BorderRadius.circular(10),
+        color: const Color(0xFF1A1E2B),
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(
           color: Colors.white.withValues(alpha: 0.08),
         ),
       ),
     );
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        for (var i = 0; i < segments.length; i++)
-          if (segments[i].isOperation)
+    // Group consecutive operation segments so they share one sleek vertical left rail.
+    final widgets = <Widget>[];
+    var i = 0;
+    while (i < segments.length) {
+      if (segments[i].isOperation) {
+        final ops = <OperationRecordItem>[];
+        while (i < segments.length && segments[i].isOperation) {
+          ops.add(segments[i].operation!);
+          i++;
+        }
+        widgets.add(
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: OperationTimeline(operations: ops, live: live),
+          ),
+        );
+      } else {
+        final seg = segments[i];
+        final isLast = i == segments.length - 1;
+        if (seg.text.trim().isNotEmpty) {
+          widgets.add(
             Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: _OperationCard(
-                operation: segments[i].operation!,
-                live: live,
-              ),
-            )
-          else if (segments[i].text.trim().isNotEmpty)
-            Padding(
-              padding: EdgeInsets.only(
-                bottom: i == segments.length - 1 ? 0 : 10,
-              ),
+              padding: EdgeInsets.only(bottom: isLast ? 0 : 12),
               child: MarkdownBody(
-                data: live && i == segments.length - 1
-                    ? '${segments[i].text}▍'
-                    : segments[i].text,
+                data: live && isLast ? '${seg.text}▍' : seg.text,
                 selectable: !live,
                 styleSheet: mdStyle,
               ),
             ),
-      ],
+          );
+        }
+        i++;
+      }
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: widgets,
     );
   }
 }
@@ -79,46 +100,54 @@ class OperationTimeline extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (operations.isEmpty) return const SizedBox.shrink();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        for (final op in operations)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: _OperationCard(operation: op, live: live),
+    return Container(
+      decoration: BoxDecoration(
+        border: Border(
+          left: BorderSide(
+            color: Colors.white.withValues(alpha: 0.10),
+            width: 1.2,
           ),
-      ],
+        ),
+      ),
+      padding: const EdgeInsets.only(left: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final op in operations)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: _CompactOperationRow(operation: op, live: live),
+            ),
+        ],
+      ),
     );
   }
 }
 
-class _OperationCard extends StatefulWidget {
+class _CompactOperationRow extends StatefulWidget {
   final OperationRecordItem operation;
   final bool live;
 
-  const _OperationCard({
+  const _CompactOperationRow({
     required this.operation,
     required this.live,
   });
 
   @override
-  State<_OperationCard> createState() => _OperationCardState();
+  State<_CompactOperationRow> createState() => _CompactOperationRowState();
 }
 
-class _OperationCardState extends State<_OperationCard> {
+class _CompactOperationRowState extends State<_CompactOperationRow> {
   late bool _expanded;
 
   @override
   void initState() {
     super.initState();
-    _expanded = widget.live &&
-        (widget.operation.isRunning ||
-            widget.operation.isPendingApproval ||
-            widget.operation.isReasoning);
+    _expanded = widget.live && widget.operation.isPendingApproval;
   }
 
   @override
-  void didUpdateWidget(covariant _OperationCard oldWidget) {
+  void didUpdateWidget(covariant _CompactOperationRow oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.live &&
         widget.operation.isPendingApproval &&
@@ -128,209 +157,224 @@ class _OperationCardState extends State<_OperationCard> {
   }
 
   IconData _iconFor(OperationRecordItem op) {
-    if (op.isReasoning) return Icons.psychology_outlined;
+    if (op.isReasoning) return Icons.hub_outlined;
     if (op.isCommand) return Icons.terminal_rounded;
     if (op.path.isNotEmpty) return Icons.description_outlined;
-    return Icons.build_circle_outlined;
+    return Icons.assignment_outlined;
   }
 
-  Color _accentFor(OperationRecordItem op) {
-    if (op.isPendingApproval) return AppTheme.warningAmber;
-    if (op.isFailed) return AppTheme.dangerRed;
-    if (op.isReasoning) return AppTheme.accentViolet;
-    if (op.isRunning) return AppTheme.primarySeed;
-    return AppTheme.successGreen;
-  }
-
-  String _statusLabel(OperationRecordItem op) {
-    if (op.isPendingApproval) return '待审批';
-    if (op.isFailed) return '失败';
-    if (op.isRunning) return '执行中';
-    if (op.status == 'cancelled') return '已取消';
-    return '完成';
-  }
-
-  String _headerTitle(OperationRecordItem op) {
-    if (op.isReasoning) return '思考过程';
-    if (op.isCommand) {
-      return op.title.isNotEmpty && op.title != 'tool_call'
-          ? '命令执行 · ${op.title}'
-          : '命令执行';
+  Color _iconBgFor(OperationRecordItem op) {
+    if (op.isPendingApproval) {
+      return AppTheme.warningAmber.withValues(alpha: 0.18);
     }
+    if (op.isReasoning) {
+      return const Color(0xFF4F5BD5).withValues(alpha: 0.25);
+    }
+    return Colors.white.withValues(alpha: 0.08);
+  }
+
+  Color _iconFgFor(OperationRecordItem op) {
+    if (op.isPendingApproval) return AppTheme.warningAmber;
+    if (op.isReasoning) return const Color(0xFF93A3FF);
+    if (op.isFailed) return AppTheme.dangerRed;
+    return const Color(0xFFC4CAD8);
+  }
+
+  String _primaryLabel(OperationRecordItem op) {
+    if (op.isReasoning) return '思考';
+    if (op.isCommand) return '运行';
     return op.title.isNotEmpty ? op.title : op.type;
+  }
+
+  String _previewSnippet(OperationRecordItem op) {
+    if (op.isReasoning) {
+      return op.outputText.replaceAll(RegExp(r'\s+'), ' ').trim();
+    }
+    if (op.command.isNotEmpty) {
+      return op.command.replaceAll(RegExp(r'\s+'), ' ').trim();
+    }
+    if (op.path.isNotEmpty) {
+      return op.path;
+    }
+    if (op.inputText.isNotEmpty) {
+      return op.inputText.replaceAll(RegExp(r'\s+'), ' ').trim();
+    }
+    return '';
   }
 
   @override
   Widget build(BuildContext context) {
     final op = widget.operation;
-    final accent = _accentFor(op);
+    final preview = _previewSnippet(op);
     final hasBody = op.command.isNotEmpty ||
         op.outputText.isNotEmpty ||
         op.inputText.isNotEmpty ||
         op.error.isNotEmpty;
 
-    return Container(
-      width: double.infinity,
-      decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.28),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: op.isPendingApproval
-              ? AppTheme.warningAmber.withValues(alpha: 0.55)
-              : Colors.white.withValues(alpha: 0.08),
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          InkWell(
-            borderRadius: BorderRadius.circular(12),
-            onTap: hasBody ? () => setState(() => _expanded = !_expanded) : null,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              child: Row(
-                children: [
-                  if (op.isRunning)
-                    SizedBox(
-                      width: 14,
-                      height: 14,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: accent,
-                      ),
-                    )
-                  else
-                    Icon(_iconFor(op), size: 16, color: accent),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          _headerTitle(op),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        if (op.command.isNotEmpty && !_expanded)
-                          Text(
-                            '\$ ${op.command}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontFamily: 'monospace',
-                              fontSize: 11,
-                              color: Colors.white.withValues(alpha: 0.6),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: hasBody ? () => setState(() => _expanded = !_expanded) : null,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: Row(
+              children: [
+                // Compact rounded square icon badge
+                Container(
+                  width: 24,
+                  height: 24,
+                  decoration: BoxDecoration(
+                    color: _iconBgFor(op),
+                    borderRadius: BorderRadius.circular(7),
+                  ),
+                  child: Center(
+                    child: op.isRunning
+                        ? SizedBox(
+                            width: 12,
+                            height: 12,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 1.8,
+                              color: _iconFgFor(op),
                             ),
                           )
-                        else if (op.path.isNotEmpty && !_expanded)
-                          Text(
-                            op.path,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                        : Icon(
+                            _iconFor(op),
+                            size: 14,
+                            color: _iconFgFor(op),
+                          ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                // Primary label + middot + faded preview snippet
+                Expanded(
+                  child: RichText(
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    text: TextSpan(
+                      style: const TextStyle(fontSize: 13.5),
+                      children: [
+                        TextSpan(
+                          text: _primaryLabel(op),
+                          style: const TextStyle(
+                            color: Color(0xFFDCE1EE),
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                        if (preview.isNotEmpty) ...[
+                          TextSpan(
+                            text: ' · ',
                             style: TextStyle(
-                              fontFamily: 'monospace',
-                              fontSize: 11,
-                              color: Colors.white.withValues(alpha: 0.55),
+                              color: Colors.white.withValues(alpha: 0.35),
                             ),
                           ),
+                          TextSpan(
+                            text: preview,
+                            style: TextStyle(
+                              fontFamily: op.isCommand ? 'monospace' : null,
+                              fontSize: op.isCommand ? 12.5 : 13,
+                              color: Colors.white.withValues(alpha: 0.48),
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),
-                  const SizedBox(width: 6),
+                ),
+                const SizedBox(width: 6),
+                if (op.isPendingApproval)
                   Container(
                     padding:
-                        const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                        const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                     decoration: BoxDecoration(
-                      color: accent.withValues(alpha: 0.16),
-                      borderRadius: BorderRadius.circular(8),
+                      color: AppTheme.warningAmber.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(6),
                     ),
-                    child: Text(
-                      _statusLabel(op),
+                    child: const Text(
+                      '待审批',
                       style: TextStyle(
                         fontSize: 10.5,
+                        color: AppTheme.warningAmber,
                         fontWeight: FontWeight.w600,
-                        color: accent,
+                      ),
+                    ),
+                  )
+                else if (op.isFailed)
+                  const Text(
+                    '-1',
+                    style: TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 12,
+                      color: AppTheme.dangerRed,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  )
+                else if (hasBody)
+                  Icon(
+                    _expanded
+                        ? Icons.keyboard_arrow_up_rounded
+                        : Icons.keyboard_arrow_down_rounded,
+                    size: 18,
+                    color: Colors.white.withValues(alpha: 0.42),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        if (_expanded && hasBody)
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.only(left: 34, top: 4, bottom: 4),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: const Color(0xFF1A1F2E),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: Colors.white.withValues(alpha: 0.06),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (op.command.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: SelectableText(
+                      '\$ ${op.command}',
+                      style: const TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 12,
+                        color: AppTheme.successGreen,
                       ),
                     ),
                   ),
-                  if (hasBody) ...[
-                    const SizedBox(width: 4),
-                    Icon(
-                      _expanded
-                          ? Icons.expand_less_rounded
-                          : Icons.expand_more_rounded,
-                      size: 18,
-                      color: Colors.white54,
+                if (!op.isReasoning &&
+                    op.command.isEmpty &&
+                    op.inputText.isNotEmpty)
+                  _CodeSection(label: '输入', text: op.inputText),
+                if (op.outputText.isNotEmpty)
+                  _CodeSection(
+                    label: op.isReasoning ? null : '输出',
+                    text: op.outputText,
+                    monospace: !op.isReasoning,
+                  ),
+                if (op.error.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: SelectableText(
+                      op.error,
+                      style: const TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 11.5,
+                        color: AppTheme.dangerRed,
+                      ),
                     ),
-                  ],
-                ],
-              ),
+                  ),
+              ],
             ),
           ),
-          if (_expanded && hasBody)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (op.command.isNotEmpty)
-                    Container(
-                      width: double.infinity,
-                      margin: const EdgeInsets.only(bottom: 6),
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF070A12),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: SelectableText(
-                        '\$ ${op.command}',
-                        style: const TextStyle(
-                          fontFamily: 'monospace',
-                          fontSize: 11.5,
-                          color: Colors.greenAccent,
-                        ),
-                      ),
-                    ),
-                  if (!op.isReasoning &&
-                      op.command.isEmpty &&
-                      op.inputText.isNotEmpty)
-                    _CodeSection(
-                      label: '参数 / Input',
-                      text: op.inputText,
-                    ),
-                  if (op.outputText.isNotEmpty)
-                    _CodeSection(
-                      label: op.isReasoning ? null : '输出 / Output',
-                      text: op.outputText,
-                      monospace: !op.isReasoning,
-                    ),
-                  if (op.error.isNotEmpty)
-                    Container(
-                      width: double.infinity,
-                      margin: const EdgeInsets.only(top: 6),
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: AppTheme.dangerRed.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: SelectableText(
-                        op.error,
-                        style: const TextStyle(
-                          fontFamily: 'monospace',
-                          fontSize: 11.5,
-                          color: Colors.redAccent,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-        ],
-      ),
+      ],
     );
   }
 }
@@ -349,7 +393,7 @@ class _CodeSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final trimmed = text.length > 4000
-        ? '${text.substring(0, 4000)}\n...(已截断，完整内容见会话详情)'
+        ? '${text.substring(0, 4000)}\n...(已截断)'
         : text;
     return Padding(
       padding: const EdgeInsets.only(top: 4),
@@ -363,25 +407,17 @@ class _CodeSection extends StatelessWidget {
                 label!,
                 style: TextStyle(
                   fontSize: 10.5,
-                  color: Colors.white.withValues(alpha: 0.5),
+                  color: Colors.white.withValues(alpha: 0.45),
                 ),
               ),
             ),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(
-              color: const Color(0xFF070A12),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: SelectableText(
-              trimmed,
-              style: TextStyle(
-                fontFamily: monospace ? 'monospace' : null,
-                fontSize: monospace ? 11.5 : 12.5,
-                height: 1.4,
-                color: Colors.white.withValues(alpha: 0.8),
-              ),
+          SelectableText(
+            trimmed,
+            style: TextStyle(
+              fontFamily: monospace ? 'monospace' : null,
+              fontSize: monospace ? 11.5 : 13,
+              height: 1.45,
+              color: Colors.white.withValues(alpha: 0.78),
             ),
           ),
         ],
@@ -408,15 +444,7 @@ class PendingApprovalBar extends StatelessWidget {
 
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-      decoration: BoxDecoration(
-        color: const Color(0xFF141B2D),
-        border: Border(
-          top: BorderSide(
-            color: AppTheme.warningAmber.withValues(alpha: 0.45),
-          ),
-        ),
-      ),
+      padding: const EdgeInsets.fromLTRB(14, 6, 14, 4),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -426,10 +454,10 @@ class PendingApprovalBar extends StatelessWidget {
               margin: const EdgeInsets.only(bottom: 6),
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: AppTheme.warningAmber.withValues(alpha: 0.10),
-                borderRadius: BorderRadius.circular(14),
+                color: const Color(0xFF232736),
+                borderRadius: BorderRadius.circular(18),
                 border: Border.all(
-                  color: AppTheme.warningAmber.withValues(alpha: 0.45),
+                  color: AppTheme.warningAmber.withValues(alpha: 0.5),
                 ),
               ),
               child: Column(
@@ -439,7 +467,7 @@ class PendingApprovalBar extends StatelessWidget {
                     children: [
                       const Icon(
                         Icons.verified_user_outlined,
-                        size: 18,
+                        size: 17,
                         color: AppTheme.warningAmber,
                       ),
                       const SizedBox(width: 8),
@@ -449,7 +477,7 @@ class PendingApprovalBar extends StatelessWidget {
                               ? '请求沙箱外权限审批 · ${task.action}'
                               : '需要权限审批 · ${task.action}',
                           style: const TextStyle(
-                            fontSize: 13.5,
+                            fontSize: 13,
                             fontWeight: FontWeight.w600,
                             color: AppTheme.warningAmber,
                           ),
@@ -463,7 +491,7 @@ class PendingApprovalBar extends StatelessWidget {
                       task.reason,
                       style: TextStyle(
                         fontSize: 12,
-                        color: Colors.white.withValues(alpha: 0.78),
+                        color: Colors.white.withValues(alpha: 0.75),
                       ),
                     ),
                   ],
@@ -473,14 +501,14 @@ class PendingApprovalBar extends StatelessWidget {
                       width: double.infinity,
                       padding: const EdgeInsets.all(8),
                       decoration: BoxDecoration(
-                        color: const Color(0xFF070A12),
-                        borderRadius: BorderRadius.circular(8),
+                        color: const Color(0xFF151824),
+                        borderRadius: BorderRadius.circular(10),
                       ),
                       child: Text(
                         task.command.isNotEmpty
                             ? '\$ ${task.command}'
                             : task.payloadPreview,
-                        maxLines: 4,
+                        maxLines: 3,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           fontFamily: 'monospace',
@@ -500,11 +528,14 @@ class PendingApprovalBar extends StatelessWidget {
                               : () => onDecide(task.id, false),
                           style: OutlinedButton.styleFrom(
                             foregroundColor: AppTheme.dangerRed,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(20),
+                            ),
                             side: BorderSide(
-                              color: AppTheme.dangerRed.withValues(alpha: 0.55),
+                              color: AppTheme.dangerRed.withValues(alpha: 0.5),
                             ),
                           ),
-                          icon: const Icon(Icons.close_rounded, size: 17),
+                          icon: const Icon(Icons.close_rounded, size: 16),
                           label: const Text('拒绝'),
                         ),
                       ),
@@ -517,17 +548,20 @@ class PendingApprovalBar extends StatelessWidget {
                           style: FilledButton.styleFrom(
                             backgroundColor: AppTheme.successGreen,
                             foregroundColor: Colors.black,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(20),
+                            ),
                           ),
                           icon: isDeciding(task.id)
                               ? const SizedBox(
-                                  width: 15,
-                                  height: 15,
+                                  width: 14,
+                                  height: 14,
                                   child: CircularProgressIndicator(
                                     strokeWidth: 2,
                                     color: Colors.black,
                                   ),
                                 )
-                              : const Icon(Icons.check_rounded, size: 17),
+                              : const Icon(Icons.check_rounded, size: 16),
                           label: const Text(
                             '允许执行',
                             style: TextStyle(fontWeight: FontWeight.w600),

@@ -175,6 +175,7 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
     await showModalBottomSheet<void>(
       context: context,
       useSafeArea: true,
+      backgroundColor: const Color(0xFF1A1F2E),
       builder: (ctx) {
         return Padding(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
@@ -192,10 +193,10 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
                   TextButton.icon(
                     onPressed: () {
                       Navigator.of(ctx).pop();
-                      widget.onOpenWebUi();
+                      widget.onOpenSettings();
                     },
-                    icon: const Icon(Icons.language_rounded, size: 16),
-                    label: const Text('去 Web 端管理渠道'),
+                    icon: const Icon(Icons.settings_outlined, size: 16),
+                    label: const Text('管理渠道'),
                   ),
                 ],
               ),
@@ -205,7 +206,7 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
                   padding: const EdgeInsets.symmetric(vertical: 20),
                   child: Center(
                     child: Text(
-                      '暂无可用渠道。请点击右上角前往 Web 端添加上游渠道并同步模型。',
+                      '暂无可用渠道。请前往「设置 → 渠道与模型」添加上游渠道并同步模型。',
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         color: Colors.white.withValues(alpha: 0.65),
@@ -254,6 +255,7 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
+      backgroundColor: const Color(0xFF1A1F2E),
       builder: (ctx) {
         return StatefulBuilder(
           builder: (ctx, setModalState) {
@@ -268,7 +270,7 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
                 MediaQuery.of(ctx).viewInsets.bottom + 16,
               ),
               child: SizedBox(
-                height: MediaQuery.of(ctx).size.height * 0.62,
+                height: MediaQuery.of(ctx).size.height * 0.65,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -280,17 +282,21 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
                               fontSize: 16, fontWeight: FontWeight.bold),
                         ),
                         const Spacer(),
-                        if (widget.chatController.selectedChannel != null)
-                          Chip(
-                            label: Text(
-                              widget.chatController.selectedChannel!.name,
-                              style: const TextStyle(fontSize: 11.5),
-                            ),
-                            visualDensity: VisualDensity.compact,
+                        TextButton.icon(
+                          onPressed: () {
+                            Navigator.of(ctx).pop();
+                            _showChannelPicker();
+                          },
+                          icon: const Icon(Icons.hub_outlined, size: 15),
+                          label: Text(
+                            widget.chatController.selectedChannel?.name ??
+                                '切换渠道',
+                            style: const TextStyle(fontSize: 12),
                           ),
+                        ),
                       ],
                     ),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 8),
                     TextField(
                       decoration: const InputDecoration(
                         hintText: '搜索模型名称...',
@@ -305,7 +311,7 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
                           ? Center(
                               child: Text(
                                 models.isEmpty
-                                    ? '当前渠道下暂无启用模型，请前往 Web 端配置'
+                                    ? '当前渠道下暂无启用模型，请前往设置页添加或同步'
                                     : '未找到匹配的模型',
                                 style: TextStyle(
                                   color: Colors.white.withValues(alpha: 0.6),
@@ -398,18 +404,22 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-              widget.chatController.errorMessage ?? '登录失败，请检查用户名或密码'),
+            widget.chatController.errorMessage ?? '登录失败，请检查用户名或密码',
+          ),
         ),
       );
     }
   }
 
-  Future<void> _send() async {
-    final text = _inputCtrl.text;
-    if (text.trim().isEmpty && widget.chatController.pendingAttachments.isEmpty) {
+  Future<void> _send([String? overrideText]) async {
+    final text = overrideText ?? _inputCtrl.text;
+    if (text.trim().isEmpty &&
+        widget.chatController.pendingAttachments.isEmpty) {
       return;
     }
-    _inputCtrl.clear();
+    if (overrideText == null) {
+      _inputCtrl.clear();
+    }
     _stickToBottom = true;
     _scrollToBottom(force: true);
     await widget.chatController.sendMessage(text);
@@ -428,6 +438,7 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
         final inst = widget.instanceController;
         final session = chat.activeSession;
         final messages = session?.messages ?? const <ChatMessageItem>[];
+        final isEmptyChat = messages.isEmpty && !chat.isStreaming;
 
         final statusColor = inst.httpHealthy
             ? AppTheme.successGreen
@@ -460,6 +471,12 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
           );
         }
 
+        final workspaceFolderName = chat.effectiveWorkspacePath
+            .split('/')
+            .where((s) => s.isNotEmpty)
+            .lastOrNull ??
+            'workspace';
+
         return Scaffold(
           key: _scaffoldKey,
           drawer: LeftWorkspaceDrawer(
@@ -476,223 +493,359 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
             onOpenTerminal: widget.onOpenTerminal,
             onOpenWebUi: widget.onOpenWebUi,
           ),
-          appBar: AppBar(
-            leading: IconButton(
-              tooltip: '工作区与会话列表',
-              icon: const Icon(Icons.menu_rounded),
-              onPressed: () => _scaffoldKey.currentState?.openDrawer(),
+          body: Container(
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  Color(0xFF171B27),
+                  Color(0xFF141722),
+                  Color(0xFF12151F),
+                ],
+              ),
             ),
-            titleSpacing: 0,
-            title: InkWell(
-              borderRadius: BorderRadius.circular(8),
-              onTap: () => _scaffoldKey.currentState?.openEndDrawer(),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      session?.title ?? 'Veloce Lab Go',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 15.5,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    Row(
+            child: SafeArea(
+              child: Column(
+                children: [
+                  // Floating Pill Top Header (reference design)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+                    child: Row(
                       children: [
-                        Container(
-                          width: 7,
-                          height: 7,
-                          decoration: BoxDecoration(
-                            color: statusColor,
-                            shape: BoxShape.circle,
-                          ),
+                        _FrostedCircleButton(
+                          tooltip: '工作区与会话',
+                          icon: Icons.menu_rounded,
+                          onTap: () => _scaffoldKey.currentState?.openDrawer(),
                         ),
-                        const SizedBox(width: 5),
+                        const SizedBox(width: 8),
+                        // Session / Workspace Pill
                         Expanded(
-                          child: Text(
-                            chat.selectedModel.isNotEmpty
-                                ? chat.selectedModel
-                                : (inst.httpHealthy
-                                    ? chat.effectiveWorkspacePath
-                                    : '本地 PRoot 服务未就绪'),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              color: Colors.white.withValues(alpha: 0.6),
+                          flex: isEmptyChat ? 4 : 6,
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(24),
+                            onTap: () =>
+                                _scaffoldKey.currentState?.openEndDrawer(),
+                            child: Container(
+                              height: 44,
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 14),
+                              decoration: BoxDecoration(
+                                color: AppTheme.pillSurface
+                                    .withValues(alpha: 0.92),
+                                borderRadius: BorderRadius.circular(24),
+                                border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.08),
+                                ),
+                              ),
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    isEmptyChat
+                                        ? '新对话'
+                                        : (session?.title ?? '新对话'),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: Color(0xFFECEFF8),
+                                    ),
+                                  ),
+                                  Row(
+                                    children: [
+                                      Container(
+                                        width: 6.5,
+                                        height: 6.5,
+                                        decoration: BoxDecoration(
+                                          color: statusColor,
+                                          shape: BoxShape.circle,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 5),
+                                      Expanded(
+                                        child: Text(
+                                          '${inst.isRemoteMode ? "远程" : "本机"} · $workspaceFolderName',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            color: Colors.white
+                                                .withValues(alpha: 0.55),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            actions: [
-              IconButton(
-                tooltip: '新建会话',
-                icon: const Icon(Icons.add_comment_outlined, size: 21),
-                onPressed: inst.httpHealthy ? () => chat.createNewSession() : null,
-              ),
-              IconButton(
-                tooltip: '打开 Web 端工作台（支持外部 Web 插件）',
-                icon: const Icon(Icons.language_rounded, size: 21),
-                onPressed: widget.onOpenWebUi,
-              ),
-              IconButton(
-                tooltip: '会话信息与设置',
-                icon: const Icon(Icons.info_outline_rounded, size: 21),
-                onPressed: () => _scaffoldKey.currentState?.openEndDrawer(),
-              ),
-            ],
-          ),
-          body: Column(
-            children: [
-              // PRoot / Remote backend status banner when not ready
-              if (!inst.httpHealthy)
-                _BackendStatusBanner(
-                  controller: inst,
-                  onOpenTerminal: widget.onOpenTerminal,
-                  onOpenMonitor: inst.isRemoteMode
-                      ? widget.onOpenSettings
-                      : widget.onOpenInstanceMonitor,
-                ),
-
-              // Auth prompt banner if backend requires login
-              if (chat.authRequired)
-                MaterialBanner(
-                  backgroundColor: AppTheme.primarySeed.withValues(alpha: 0.14),
-                  content: const Text('当前 Veloce Lab 实例开启了账号认证，请先登录。'),
-                  actions: [
-                    TextButton(
-                      onPressed: _showLoginDialog,
-                      child: const Text('账号登录'),
-                    ),
-                    TextButton(
-                      onPressed: widget.onOpenWebUi,
-                      child: const Text('Web 端登录'),
-                    ),
-                  ],
-                ),
-
-              // Error banner
-              if (chat.errorMessage != null)
-                Container(
-                  width: double.infinity,
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                  color: AppTheme.dangerRed.withValues(alpha: 0.16),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.error_outline_rounded,
-                          size: 16, color: AppTheme.dangerRed),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          chat.errorMessage!,
-                          style: const TextStyle(
-                              fontSize: 12.5, color: Colors.redAccent),
-                        ),
-                      ),
-                      IconButton(
-                        iconSize: 16,
-                        visualDensity: VisualDensity.compact,
-                        onPressed: chat.clearError,
-                        icon: const Icon(Icons.close_rounded),
-                      ),
-                    ],
-                  ),
-                ),
-
-              // Main Message Area
-              Expanded(
-                child: Stack(
-                  children: [
-                    chat.isLoadingSession
-                        ? const Center(child: CircularProgressIndicator())
-                        : (messages.isEmpty && !chat.isStreaming)
-                            ? _EmptyChatWelcome(
-                                workspacePath: chat.effectiveWorkspacePath,
-                                modelName: chat.selectedModel,
-                                channelName: chat.selectedChannel?.name ?? '',
-                                onPromptTap: (prompt) {
-                                  _inputCtrl.text = prompt;
-                                },
-                                onOpenWebUi: widget.onOpenWebUi,
-                              )
-                            : RefreshIndicator(
-                                onRefresh: chat.refreshActiveSession,
-                                child: ListView.builder(
-                                  controller: _scrollCtrl,
-                                  physics:
-                                      const AlwaysScrollableScrollPhysics(),
-                                  padding:
-                                      const EdgeInsets.fromLTRB(12, 12, 12, 16),
-                                  itemCount: messages.length +
-                                      (chat.isStreaming ? 1 : 0),
-                                  itemBuilder: (context, index) {
-                                    if (index < messages.length) {
-                                      final m = messages[index];
-                                      return _MessageBubble(
-                                        message: m,
-                                        onRestart: m.id.startsWith('local_')
-                                            ? null
-                                            : () =>
-                                                chat.restartFromMessage(m.id),
-                                      );
-                                    }
-                                    return _StreamingAssistantBubble(
-                                      statusText: chat.streamingStatus,
-                                      timeline: chat.streamingTimeline,
-                                    );
-                                  },
+                        if (isEmptyChat) ...[
+                          const SizedBox(width: 8),
+                          // Model Capsule Pill on empty state (just like reference screenshot 2)
+                          Flexible(
+                            flex: 4,
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(24),
+                              onTap:
+                                  inst.httpHealthy ? _showModelPicker : null,
+                              child: Container(
+                                height: 44,
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 12),
+                                decoration: BoxDecoration(
+                                  color: AppTheme.pillSurface
+                                      .withValues(alpha: 0.92),
+                                  borderRadius: BorderRadius.circular(24),
+                                  border: Border.all(
+                                    color: Colors.white.withValues(alpha: 0.08),
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        chat.selectedModel.isNotEmpty
+                                            ? chat.selectedModel
+                                            : '选择模型',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 2),
+                                    Icon(
+                                      Icons.keyboard_arrow_down_rounded,
+                                      size: 18,
+                                      color:
+                                          Colors.white.withValues(alpha: 0.65),
+                                    ),
+                                  ],
                                 ),
                               ),
-                    if (_showScrollToBottomFab && messages.isNotEmpty)
-                      Positioned(
-                        right: 14,
-                        bottom: 12,
-                        child: FloatingActionButton.small(
-                          heroTag: 'scroll_to_bottom',
-                          tooltip: '滚动到底部',
-                          onPressed: () {
-                            _stickToBottom = true;
-                            _scrollToBottom(force: true);
-                          },
-                          child: const Icon(Icons.keyboard_arrow_down_rounded),
+                            ),
+                          ),
+                        ],
+                        const SizedBox(width: 8),
+                        _FrostedCircleButton(
+                          tooltip: 'Web 端工作台（外部插件入口）',
+                          icon: Icons.language_rounded,
+                          onTap: widget.onOpenWebUi,
+                        ),
+                        const SizedBox(width: 8),
+                        _FrostedCircleButton(
+                          tooltip: '新建对话',
+                          icon: Icons.edit_square,
+                          onTap: inst.httpHealthy
+                              ? () => chat.createNewSession()
+                              : null,
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  // PRoot / Remote backend status banner when not ready
+                  if (!inst.httpHealthy)
+                    _BackendStatusBanner(
+                      controller: inst,
+                      onOpenTerminal: widget.onOpenTerminal,
+                      onOpenMonitor: inst.isRemoteMode
+                          ? widget.onOpenSettings
+                          : widget.onOpenInstanceMonitor,
+                    ),
+
+                  // Auth prompt banner if backend requires login
+                  if (chat.authRequired)
+                    Container(
+                      margin: const EdgeInsets.fromLTRB(14, 4, 14, 4),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: AppTheme.primarySeed.withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: AppTheme.primarySeed.withValues(alpha: 0.35),
                         ),
                       ),
-                  ],
-                ),
-              ),
+                      child: Row(
+                        children: [
+                          const Expanded(
+                            child: Text(
+                              '当前实例开启了账号认证，请先登录',
+                              style: TextStyle(fontSize: 12.5),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: _showLoginDialog,
+                            child: const Text('登录'),
+                          ),
+                        ],
+                      ),
+                    ),
 
-              // Bottom Permission Approval Bar (shown when tools/commands request approval)
-              PendingApprovalBar(
-                tasks: chat.pendingApprovals,
-                isDeciding: chat.isDecidingApproval,
-                onDecide: (taskId, approved) =>
-                    chat.decideApproval(taskId, approved: approved),
-              ),
+                  // Error banner
+                  if (chat.errorMessage != null)
+                    Container(
+                      margin: const EdgeInsets.fromLTRB(14, 4, 14, 4),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: AppTheme.dangerRed.withValues(alpha: 0.15),
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.error_outline_rounded,
+                              size: 16, color: AppTheme.dangerRed),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              chat.errorMessage!,
+                              style: const TextStyle(
+                                  fontSize: 12, color: AppTheme.dangerRed),
+                            ),
+                          ),
+                          IconButton(
+                            iconSize: 16,
+                            visualDensity: VisualDensity.compact,
+                            onPressed: chat.clearError,
+                            icon: const Icon(Icons.close_rounded),
+                          ),
+                        ],
+                      ),
+                    ),
 
-              // Bottom Composer (attachments + input + file/channel/model bar)
-              _ChatComposer(
-                controller: _inputCtrl,
-                chatController: chat,
-                enabled: inst.httpHealthy,
-                onPickFile: _pickAndAttachFile,
-                onPickChannel: _showChannelPicker,
-                onPickModel: _showModelPicker,
-                onSend: _send,
-                onStop: chat.stopGeneration,
+                  // Main Message / Welcome Area
+                  Expanded(
+                    child: Stack(
+                      children: [
+                        chat.isLoadingSession
+                            ? const Center(child: CircularProgressIndicator())
+                            : isEmptyChat
+                                ? _EmptyChatWelcome(
+                                    chatController: chat,
+                                    onQuickPrompt: (prompt) => _send(prompt),
+                                    onOpenSettings: widget.onOpenSettings,
+                                  )
+                                : RefreshIndicator(
+                                    onRefresh: chat.refreshActiveSession,
+                                    child: ListView.builder(
+                                      controller: _scrollCtrl,
+                                      physics:
+                                          const AlwaysScrollableScrollPhysics(),
+                                      padding: const EdgeInsets.fromLTRB(
+                                          16, 10, 16, 20),
+                                      itemCount: messages.length +
+                                          (chat.isStreaming ? 1 : 0),
+                                      itemBuilder: (context, index) {
+                                        if (index < messages.length) {
+                                          final m = messages[index];
+                                          return _MessageBubble(
+                                            message: m,
+                                            onRestart: m.id.startsWith('local_')
+                                                ? null
+                                                : () => chat
+                                                    .restartFromMessage(m.id),
+                                          );
+                                        }
+                                        return _StreamingAssistantBubble(
+                                          statusText: chat.streamingStatus,
+                                          timeline: chat.streamingTimeline,
+                                        );
+                                      },
+                                    ),
+                                  ),
+                        if (_showScrollToBottomFab && messages.isNotEmpty)
+                          Positioned(
+                            right: 16,
+                            bottom: 12,
+                            child: _FrostedCircleButton(
+                              tooltip: '滚动到底部',
+                              icon: Icons.arrow_downward_rounded,
+                              onTap: () {
+                                _stickToBottom = true;
+                                _scrollToBottom(force: true);
+                              },
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+
+                  // Bottom Permission Approval Bar
+                  PendingApprovalBar(
+                    tasks: chat.pendingApprovals,
+                    isDeciding: chat.isDecidingApproval,
+                    onDecide: (taskId, approved) =>
+                        chat.decideApproval(taskId, approved: approved),
+                  ),
+
+                  // Bottom Floating Capsule Composer
+                  _ChatComposer(
+                    controller: _inputCtrl,
+                    chatController: chat,
+                    enabled: inst.httpHealthy,
+                    onPickFile: _pickAndAttachFile,
+                    onPickChannel: _showChannelPicker,
+                    onPickModel: _showModelPicker,
+                    onSend: () => _send(),
+                    onStop: chat.stopGeneration,
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         );
       },
+    );
+  }
+}
+
+class _FrostedCircleButton extends StatelessWidget {
+  final String tooltip;
+  final IconData icon;
+  final VoidCallback? onTap;
+
+  const _FrostedCircleButton({
+    required this.tooltip,
+    required this.icon,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(22),
+        onTap: onTap,
+        child: Container(
+          width: 42,
+          height: 42,
+          decoration: BoxDecoration(
+            color: AppTheme.pillSurface.withValues(alpha: 0.92),
+            shape: BoxShape.circle,
+            border: Border.all(
+              color: Colors.white.withValues(alpha: 0.08),
+            ),
+          ),
+          child: Icon(
+            icon,
+            size: 20,
+            color: onTap == null
+                ? Colors.white30
+                : const Color(0xFFE0E4F0),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -712,13 +865,16 @@ class _BackendStatusBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     if (controller.isRemoteMode) {
       return Container(
-        width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        color: AppTheme.dangerRed.withValues(alpha: 0.14),
+        margin: const EdgeInsets.fromLTRB(14, 4, 14, 4),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        decoration: BoxDecoration(
+          color: AppTheme.dangerRed.withValues(alpha: 0.14),
+          borderRadius: BorderRadius.circular(16),
+        ),
         child: Row(
           children: [
             const Icon(Icons.cloud_off_rounded,
-                size: 18, color: Colors.redAccent),
+                size: 17, color: AppTheme.dangerRed),
             const SizedBox(width: 10),
             Expanded(
               child: Text(
@@ -744,27 +900,30 @@ class _BackendStatusBanner extends StatelessWidget {
     final isStarting = controller.serverStatus == ServerStatus.starting ||
         controller.serverStatus == ServerStatus.running;
     return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      color: (isStarting ? AppTheme.warningAmber : AppTheme.primarySeed)
-          .withValues(alpha: 0.14),
+      margin: const EdgeInsets.fromLTRB(14, 4, 14, 4),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      decoration: BoxDecoration(
+        color: AppTheme.pillSurface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+      ),
       child: Row(
         children: [
           if (isStarting)
             const SizedBox(
-              width: 16,
-              height: 16,
+              width: 15,
+              height: 15,
               child: CircularProgressIndicator(strokeWidth: 2),
             )
           else
             const Icon(Icons.power_settings_new_rounded,
-                size: 18, color: AppTheme.warningAmber),
+                size: 17, color: AppTheme.warningAmber),
           const SizedBox(width: 10),
           Expanded(
             child: Text(
               isStarting
                   ? 'PRoot 后端正在启动 (${controller.serverUrl})...'
-                  : '本地 PRoot 服务端未启动，启动后即可开始对话',
+                  : '本地 PRoot 服务端未启动',
               style: const TextStyle(fontSize: 12.5),
             ),
           ),
@@ -775,7 +934,7 @@ class _BackendStatusBanner extends StatelessWidget {
             ),
           TextButton(
             onPressed: isStarting ? onOpenTerminal : onOpenMonitor,
-            child: Text(isStarting ? '看日志' : '状态'),
+            child: Text(isStarting ? '日志' : '状态'),
           ),
         ],
       ),
@@ -784,95 +943,217 @@ class _BackendStatusBanner extends StatelessWidget {
 }
 
 class _EmptyChatWelcome extends StatelessWidget {
-  final String workspacePath;
-  final String modelName;
-  final String channelName;
-  final ValueChanged<String> onPromptTap;
-  final VoidCallback onOpenWebUi;
+  final ChatController chatController;
+  final ValueChanged<String> onQuickPrompt;
+  final VoidCallback onOpenSettings;
 
   const _EmptyChatWelcome({
-    required this.workspacePath,
-    required this.modelName,
-    required this.channelName,
-    required this.onPromptTap,
-    required this.onOpenWebUi,
+    required this.chatController,
+    required this.onQuickPrompt,
+    required this.onOpenSettings,
   });
 
-  static const _suggestions = [
-    '帮我检查当前工作区目录结构',
-    '总结一下今天的工作计划',
-    '写一个 Python 脚本处理 JSON 数据',
-  ];
+  String _greetingText() {
+    final h = DateTime.now().hour;
+    if (h < 6) return '夜深了';
+    if (h < 12) return '早上好';
+    if (h < 18) return '下午好';
+    return '晚上好';
+  }
 
   @override
   Widget build(BuildContext context) {
+    final session = chatController.activeSession;
+    final currentRunMode = session?.runMode ?? 'assistant';
+    final currentApproval = session?.connectorApprovalMode ?? 'sandbox';
+
+    final modeLabel = currentRunMode == 'chat' ? '纯对话模式' : '标准模式';
+    final approvalLabel = switch (currentApproval) {
+      'full_access' => '完全自动允许',
+      'assistant' => '每次执行审批',
+      _ => '工作区内修改',
+    };
+
     return Center(
       child: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Container(
-              width: 56,
-              height: 56,
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  colors: [AppTheme.primarySeed, AppTheme.accentViolet],
-                ),
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: const Icon(
-                Icons.auto_awesome_rounded,
-                color: Colors.white,
-                size: 28,
-              ),
-            ),
-            const SizedBox(height: 14),
-            const Text(
-              'Veloce Lab Go',
-              style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 6),
             Text(
-              '工作区: $workspacePath',
+              _greetingText(),
+              style: const TextStyle(
+                fontSize: 30,
+                fontWeight: FontWeight.bold,
+                letterSpacing: 1.2,
+                color: Color(0xFFF0F3FA),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '今天想做点什么？',
               style: TextStyle(
-                fontFamily: 'monospace',
-                fontSize: 12,
+                fontSize: 15,
                 color: Colors.white.withValues(alpha: 0.55),
               ),
             ),
-            if (modelName.isNotEmpty) ...[
-              const SizedBox(height: 4),
-              Text(
-                channelName.isNotEmpty
-                    ? '$channelName · $modelName'
-                    : modelName,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  color: Theme.of(context).colorScheme.primary,
-                ),
-              ),
-            ] else ...[
-              const SizedBox(height: 10),
-              OutlinedButton.icon(
-                onPressed: onOpenWebUi,
-                icon: const Icon(Icons.language_rounded, size: 17),
-                label: const Text('前往 Web 端配置渠道与模型'),
-              ),
-            ],
-            const SizedBox(height: 20),
+            const SizedBox(height: 18),
+
+            // Inline mode & approval selector row (matching reference screenshot 2)
             Wrap(
-              spacing: 8,
+              spacing: 16,
               runSpacing: 8,
               alignment: WrapAlignment.center,
-              children: _suggestions
-                  .map(
-                    (s) => ActionChip(
-                      label: Text(s, style: const TextStyle(fontSize: 12.5)),
-                      onPressed: () => onPromptTap(s),
+              children: [
+                PopupMenuButton<String>(
+                  onSelected: (mode) {
+                    if (session != null) {
+                      chatController.updateActiveSessionSettings(
+                        session.copyWith(runMode: mode),
+                      );
+                    }
+                  },
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(
+                        value: 'assistant', child: Text('标准模式（启用工具调用）')),
+                    PopupMenuItem(value: 'chat', child: Text('纯对话模式')),
+                  ],
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.build_outlined,
+                          size: 14, color: Colors.white.withValues(alpha: 0.65)),
+                      const SizedBox(width: 5),
+                      Text(
+                        modeLabel,
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: Colors.white.withValues(alpha: 0.78),
+                        ),
+                      ),
+                      Icon(Icons.keyboard_arrow_down_rounded,
+                          size: 17, color: Colors.white.withValues(alpha: 0.5)),
+                    ],
+                  ),
+                ),
+                PopupMenuButton<String>(
+                  onSelected: (mode) {
+                    if (session != null) {
+                      chatController.updateActiveSessionSettings(
+                        session.copyWith(
+                          connectorApprovalMode: mode,
+                          connectorAutoApprove: mode == 'full_access',
+                        ),
+                      );
+                    }
+                  },
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(
+                        value: 'sandbox', child: Text('工作区内修改（沙箱模式）')),
+                    PopupMenuItem(value: 'assistant', child: Text('每次执行审批')),
+                    PopupMenuItem(
+                        value: 'full_access', child: Text('完全自动允许')),
+                  ],
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.shield_outlined,
+                          size: 14, color: Colors.white.withValues(alpha: 0.65)),
+                      const SizedBox(width: 5),
+                      Text(
+                        approvalLabel,
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: Colors.white.withValues(alpha: 0.78),
+                        ),
+                      ),
+                      Icon(Icons.keyboard_arrow_down_rounded,
+                          size: 17, color: Colors.white.withValues(alpha: 0.5)),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 24),
+
+            // 2x2 Quick Action Grid (matching reference screenshot 2)
+            Row(
+              children: [
+                Expanded(
+                  child: _QuickActionCard(
+                    icon: Icons.folder_outlined,
+                    iconColor: AppTheme.successGreen,
+                    title: '看看工作区',
+                    onTap: () => onQuickPrompt('帮我查看当前工作区的目录结构和文件'),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: _QuickActionCard(
+                    icon: Icons.code_rounded,
+                    iconColor: AppTheme.accentViolet,
+                    title: '写个小脚本',
+                    onTap: () => onQuickPrompt('帮我在工作区里写一个实用的自动化小脚本'),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: _QuickActionCard(
+                    icon: Icons.terminal_rounded,
+                    iconColor: AppTheme.warningAmber,
+                    title: '新建项目',
+                    onTap: () => onQuickPrompt('帮我在当前工作区初始化一个新项目'),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: _QuickActionCard(
+                    icon: Icons.lightbulb_outline_rounded,
+                    iconColor: const Color(0xFF60A5FA),
+                    title: '讲讲 Git',
+                    onTap: () => onQuickPrompt('帮我检查工作区的 Git 状态并讲解常用操作'),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 22),
+
+            // Subtle tip bar
+            InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: onOpenSettings,
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.lightbulb_outline_rounded,
+                        size: 15, color: AppTheme.warningAmber.withValues(alpha: 0.85)),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        chatController.selectedModel.isEmpty
+                            ? '尚未配置模型，点此进入设置添加渠道与模型'
+                            : '点击设置可管理渠道、模型、助理以及切换远程实例',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: Colors.white.withValues(alpha: 0.48),
+                        ),
+                      ),
                     ),
-                  )
-                  .toList(),
+                    const SizedBox(width: 4),
+                    Icon(Icons.chevron_right_rounded,
+                        size: 16, color: Colors.white.withValues(alpha: 0.35)),
+                  ],
+                ),
+              ),
             ),
           ],
         ),
@@ -881,7 +1162,65 @@ class _EmptyChatWelcome extends StatelessWidget {
   }
 }
 
-class _MessageBubble extends StatefulWidget {
+class _QuickActionCard extends StatelessWidget {
+  final IconData icon;
+  final Color iconColor;
+  final String title;
+  final VoidCallback onTap;
+
+  const _QuickActionCard({
+    required this.icon,
+    required this.iconColor,
+    required this.title,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(18),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+        decoration: BoxDecoration(
+          color: AppTheme.bgElevated.withValues(alpha: 0.9),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(
+            color: Colors.white.withValues(alpha: 0.07),
+          ),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                color: iconColor.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(icon, size: 18, color: iconColor),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                  color: Color(0xFFE5E9F4),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MessageBubble extends StatelessWidget {
   final ChatMessageItem message;
   final VoidCallback? onRestart;
 
@@ -891,178 +1230,116 @@ class _MessageBubble extends StatefulWidget {
   });
 
   @override
-  State<_MessageBubble> createState() => _MessageBubbleState();
-}
-
-class _MessageBubbleState extends State<_MessageBubble> {
-  bool _showReasoning = false;
-
-  @override
   Widget build(BuildContext context) {
-    final msg = widget.message;
-    final isUser = msg.role == 'user';
+    final isUser = message.role == 'user';
 
     if (isUser) {
       return Align(
         alignment: Alignment.centerRight,
         child: Container(
           constraints: BoxConstraints(
-            maxWidth: MediaQuery.of(context).size.width * 0.82,
+            maxWidth: MediaQuery.of(context).size.width * 0.80,
           ),
-          margin: const EdgeInsets.symmetric(vertical: 6),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          margin: const EdgeInsets.symmetric(vertical: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 10),
           decoration: BoxDecoration(
-            color: AppTheme.primarySeed.withValues(alpha: 0.28),
+            color: const Color(0xFF283044),
             borderRadius: const BorderRadius.only(
-              topLeft: Radius.circular(16),
-              topRight: Radius.circular(4),
-              bottomLeft: Radius.circular(16),
-              bottomRight: Radius.circular(16),
+              topLeft: Radius.circular(20),
+              topRight: Radius.circular(6),
+              bottomLeft: Radius.circular(20),
+              bottomRight: Radius.circular(20),
             ),
             border: Border.all(
-              color: AppTheme.primarySeed.withValues(alpha: 0.4),
+              color: Colors.white.withValues(alpha: 0.08),
             ),
           ),
           child: SelectableText(
-            msg.visibleText,
-            style: const TextStyle(fontSize: 14.5, height: 1.45),
+            message.visibleText,
+            style: const TextStyle(
+              fontSize: 14.5,
+              height: 1.5,
+              color: Color(0xFFF0F3FA),
+            ),
           ),
         ),
       );
     }
 
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: Container(
-        width: double.infinity,
-        margin: const EdgeInsets.symmetric(vertical: 6),
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: const Color(0xFF131A2A),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (msg.timeline.isNotEmpty)
-              ConversationTimelineView(segments: msg.timeline)
-            else ...[
-              if (msg.operations.isNotEmpty)
-                OperationTimeline(operations: msg.operations)
-              else if (msg.reasoning.isNotEmpty) ...[
-                InkWell(
-                  borderRadius: BorderRadius.circular(8),
-                  onTap: () => setState(() => _showReasoning = !_showReasoning),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.psychology_outlined,
-                            size: 16, color: AppTheme.accentViolet),
-                        const SizedBox(width: 6),
-                        Text(
-                          _showReasoning ? '收起思考过程' : '查看思考过程',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: AppTheme.accentViolet,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                        Icon(
-                          _showReasoning
-                              ? Icons.expand_less_rounded
-                              : Icons.expand_more_rounded,
-                          size: 16,
-                          color: AppTheme.accentViolet,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                if (_showReasoning)
-                  Container(
-                    width: double.infinity,
-                    margin: const EdgeInsets.only(top: 4, bottom: 10),
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.35),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: SelectableText(
-                      msg.reasoning,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        height: 1.4,
-                        color: Colors.white.withValues(alpha: 0.7),
-                      ),
-                    ),
-                  ),
-              ],
+    // Assistant message: flows directly on the dark canvas like reference screenshot 1
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (message.timeline.isNotEmpty)
+            ConversationTimelineView(segments: message.timeline)
+          else ...[
+            if (message.operations.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: OperationTimeline(operations: message.operations),
+              ),
+            if (message.visibleText.trim().isNotEmpty)
               MarkdownBody(
-                data: msg.visibleText.isEmpty ? '*(空回复)*' : msg.visibleText,
+                data: message.visibleText,
                 selectable: true,
-                styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context))
-                    .copyWith(
-                  p: const TextStyle(fontSize: 14.5, height: 1.5),
+                styleSheet:
+                    MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
+                  p: const TextStyle(
+                    fontSize: 15,
+                    height: 1.6,
+                    color: Color(0xFFE6E9F2),
+                  ),
                   code: const TextStyle(
                     fontFamily: 'monospace',
-                    fontSize: 12.5,
-                    backgroundColor: Color(0xFF0A0E17),
-                  ),
-                  codeblockDecoration: BoxDecoration(
-                    color: const Color(0xFF0A0E17),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(
-                      color: Colors.white.withValues(alpha: 0.08),
-                    ),
+                    fontSize: 13,
+                    backgroundColor: Color(0xFF232838),
                   ),
                 ),
               ),
-            ],
-            const SizedBox(height: 6),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                if (widget.onRestart != null)
-                  InkWell(
-                    borderRadius: BorderRadius.circular(6),
-                    onTap: widget.onRestart,
-                    child: Padding(
-                      padding: const EdgeInsets.all(4),
-                      child: Icon(
-                        Icons.replay_rounded,
-                        size: 15,
-                        color: Colors.white.withValues(alpha: 0.45),
-                      ),
+          ],
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onTap: () {
+                  Clipboard.setData(ClipboardData(text: message.visibleText));
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('已复制回复内容'),
+                      duration: Duration(seconds: 1),
                     ),
+                  );
+                },
+                child: Padding(
+                  padding: const EdgeInsets.all(4),
+                  child: Icon(
+                    Icons.copy_rounded,
+                    size: 15,
+                    color: Colors.white.withValues(alpha: 0.38),
                   ),
-                const SizedBox(width: 6),
+                ),
+              ),
+              if (onRestart != null) ...[
+                const SizedBox(width: 8),
                 InkWell(
-                  borderRadius: BorderRadius.circular(6),
-                  onTap: () {
-                    Clipboard.setData(ClipboardData(text: msg.visibleText));
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('已复制回复内容'),
-                        duration: Duration(seconds: 1),
-                      ),
-                    );
-                  },
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: onRestart,
                   child: Padding(
                     padding: const EdgeInsets.all(4),
                     child: Icon(
-                      Icons.copy_rounded,
+                      Icons.replay_rounded,
                       size: 15,
-                      color: Colors.white.withValues(alpha: 0.45),
+                      color: Colors.white.withValues(alpha: 0.38),
                     ),
                   ),
                 ),
               ],
-            ),
-          ],
-        ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -1079,43 +1356,34 @@ class _StreamingAssistantBubble extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      margin: const EdgeInsets.symmetric(vertical: 6),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: const Color(0xFF131A2A),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: AppTheme.primarySeed.withValues(alpha: 0.4),
-        ),
-      ),
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (timeline.isNotEmpty) ...[
+            ConversationTimelineView(segments: timeline, live: true),
+            const SizedBox(height: 8),
+          ],
           Row(
             children: [
               const SizedBox(
                 width: 13,
                 height: 13,
-                child: CircularProgressIndicator(strokeWidth: 2),
+                child: CircularProgressIndicator(strokeWidth: 1.8),
               ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  statusText.isNotEmpty ? statusText : '正在生成...',
+                  statusText.isNotEmpty ? statusText : '正在处理...',
                   style: TextStyle(
-                    fontSize: 12,
-                    color: Colors.white.withValues(alpha: 0.72),
+                    fontSize: 12.5,
+                    color: Colors.white.withValues(alpha: 0.55),
                   ),
                 ),
               ),
             ],
           ),
-          if (timeline.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            ConversationTimelineView(segments: timeline, live: true),
-          ],
         ],
       ),
     );
@@ -1146,208 +1414,201 @@ class _ChatComposer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final attachments = chatController.pendingAttachments;
-    final channelName = chatController.selectedChannel?.name ?? '选择渠道';
+    final channelName = chatController.selectedChannel?.name ?? '渠道';
     final modelName = chatController.selectedModel.isNotEmpty
         ? chatController.selectedModel
         : '选择模型';
 
-    return Container(
-      decoration: BoxDecoration(
-        color: const Color(0xFF101626),
-        border: Border(
-          top: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
-        ),
-      ),
-      child: SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // Pending attachments strip
-              if (attachments.isNotEmpty)
-                Container(
-                  height: 36,
-                  margin: const EdgeInsets.only(bottom: 8),
-                  child: ListView.separated(
-                    scrollDirection: Axis.horizontal,
-                    itemCount: attachments.length,
-                    separatorBuilder: (_, __) => const SizedBox(width: 6),
-                    itemBuilder: (_, idx) {
-                      final f = attachments[idx];
-                      return InputChip(
-                        avatar: const Icon(Icons.insert_drive_file_outlined,
-                            size: 15),
-                        label: Text(
-                          f.name,
-                          style: const TextStyle(fontSize: 12),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // Attached files strip
+          if (attachments.isNotEmpty)
+            Container(
+              height: 36,
+              margin: const EdgeInsets.only(bottom: 6),
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: attachments.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 6),
+                itemBuilder: (_, idx) {
+                  final f = attachments[idx];
+                  return InputChip(
+                    avatar: const Icon(Icons.insert_drive_file_outlined,
+                        size: 14),
+                    label: Text(f.name, style: const TextStyle(fontSize: 12)),
+                    onDeleted: () => chatController.removeAttachment(f.id),
+                  );
+                },
+              ),
+            ),
+
+          // Compact frosted Channel & Model selector strip above the floating input capsule
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6, left: 4, right: 4),
+            child: Row(
+              children: [
+                InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: enabled ? onPickChannel : null,
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: AppTheme.pillSurface.withValues(alpha: 0.72),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.06),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.hub_outlined,
+                            size: 13,
+                            color: Colors.white.withValues(alpha: 0.6)),
+                        const SizedBox(width: 5),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 100),
+                          child: Text(
+                            channelName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: Colors.white.withValues(alpha: 0.75),
+                            ),
+                          ),
                         ),
-                        onDeleted: () =>
-                            chatController.removeAttachment(f.id),
-                      );
-                    },
+                      ],
+                    ),
                   ),
                 ),
-
-              // Text input + Send/Stop button
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: controller,
-                      enabled: enabled && !chatController.isStreaming,
-                      minLines: 1,
-                      maxLines: 5,
-                      textInputAction: TextInputAction.newline,
-                      decoration: InputDecoration(
-                        hintText: enabled ? '给 Veloce Lab 发送消息...' : '等待服务启动...',
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 10,
-                        ),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(18),
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  if (chatController.isStreaming)
-                    IconButton.filled(
-                      tooltip: '停止生成',
-                      style: IconButton.styleFrom(
-                        backgroundColor: AppTheme.dangerRed,
-                      ),
-                      onPressed: onStop,
-                      icon: const Icon(Icons.stop_rounded, color: Colors.white),
-                    )
-                  else
-                    IconButton.filled(
-                      tooltip: '发送',
-                      onPressed: enabled ? onSend : null,
-                      icon: const Icon(Icons.arrow_upward_rounded),
-                    ),
-                ],
-              ),
-
-              const SizedBox(height: 8),
-
-              // Bottom action bar: Add File + Channel Switcher + Model Switcher
-              Row(
-                children: [
-                  // Add file button
-                  InkWell(
-                    borderRadius: BorderRadius.circular(10),
-                    onTap: enabled && !chatController.isUploadingFile
-                        ? onPickFile
-                        : null,
+                const SizedBox(width: 6),
+                Flexible(
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: enabled ? onPickModel : null,
                     child: Container(
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 6),
+                          horizontal: 10, vertical: 4),
                       decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.06),
-                        borderRadius: BorderRadius.circular(10),
+                        color: AppTheme.pillSurface.withValues(alpha: 0.72),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.06),
+                        ),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          if (chatController.isUploadingFile)
-                            const SizedBox(
-                              width: 14,
-                              height: 14,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          else
-                            const Icon(Icons.attach_file_rounded, size: 16),
-                          const SizedBox(width: 4),
-                          const Text('文件', style: TextStyle(fontSize: 12)),
+                          Icon(Icons.smart_toy_outlined,
+                              size: 13, color: AppTheme.primarySeed),
+                          const SizedBox(width: 5),
+                          Flexible(
+                            child: Text(
+                              modelName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: Colors.white.withValues(alpha: 0.85),
+                              ),
+                            ),
+                          ),
+                          Icon(Icons.keyboard_arrow_down_rounded,
+                              size: 15,
+                              color: Colors.white.withValues(alpha: 0.5)),
                         ],
                       ),
                     ),
                   ),
-                  const SizedBox(width: 8),
-
-                  // Channel selector chip
-                  Flexible(
-                    flex: 2,
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(10),
-                      onTap: enabled ? onPickChannel : null,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.06),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(Icons.hub_outlined,
-                                size: 15, color: AppTheme.accentViolet),
-                            const SizedBox(width: 5),
-                            Flexible(
-                              child: Text(
-                                channelName,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 12),
-                              ),
-                            ),
-                            const Icon(Icons.arrow_drop_down_rounded, size: 16),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-
-                  // Model selector chip
-                  Flexible(
-                    flex: 3,
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(10),
-                      onTap: enabled ? onPickModel : null,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: AppTheme.primarySeed.withValues(alpha: 0.16),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: AppTheme.primarySeed.withValues(alpha: 0.3),
-                          ),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(Icons.smart_toy_outlined,
-                                size: 15, color: AppTheme.primarySeed),
-                            const SizedBox(width: 5),
-                            Flexible(
-                              child: Text(
-                                modelName,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                            ),
-                            const Icon(Icons.arrow_drop_down_rounded, size: 16),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ],
+                ),
+              ],
+            ),
           ),
-        ),
+
+          // Main Floating Capsule Input Bar (matching reference screenshots)
+          Container(
+            padding: const EdgeInsets.fromLTRB(6, 4, 6, 4),
+            decoration: BoxDecoration(
+              color: AppTheme.pillSurface.withValues(alpha: 0.95),
+              borderRadius: BorderRadius.circular(28),
+              border: Border.all(
+                color: Colors.white.withValues(alpha: 0.09),
+              ),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                // Left '+' Add File button
+                IconButton(
+                  tooltip: '添加文件',
+                  onPressed: enabled && !chatController.isUploadingFile
+                      ? onPickFile
+                      : null,
+                  icon: chatController.isUploadingFile
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.add_rounded, size: 24),
+                ),
+
+                // Borderless input
+                Expanded(
+                  child: TextField(
+                    controller: controller,
+                    enabled: enabled && !chatController.isStreaming,
+                    minLines: 1,
+                    maxLines: 5,
+                    style: const TextStyle(fontSize: 14.5),
+                    decoration: InputDecoration(
+                      hintText:
+                          enabled ? '给 Veloce Lab 发消息 ...' : '等待实例连接...',
+                      hintStyle: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.4),
+                      ),
+                      filled: false,
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 4, vertical: 12),
+                    ),
+                  ),
+                ),
+
+                // Right Send / Stop circular button
+                if (chatController.isStreaming)
+                  IconButton.filled(
+                    tooltip: '停止生成',
+                    style: IconButton.styleFrom(
+                      backgroundColor: AppTheme.dangerRed,
+                    ),
+                    onPressed: onStop,
+                    icon: const Icon(Icons.stop_rounded,
+                        color: Colors.white, size: 20),
+                  )
+                else
+                  IconButton.filled(
+                    tooltip: '发送',
+                    style: IconButton.styleFrom(
+                      backgroundColor: enabled
+                          ? AppTheme.primarySeed
+                          : Colors.white.withValues(alpha: 0.1),
+                    ),
+                    onPressed: enabled ? onSend : null,
+                    icon: const Icon(Icons.arrow_upward_rounded,
+                        color: Colors.white, size: 20),
+                  ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

@@ -1,51 +1,55 @@
 import 'package:flutter/material.dart';
 
 class AppTheme {
-  static const Color primarySeed = Color(0xFF6366F1);
-  static const Color accentViolet = Color(0xFF8B5CF6);
-  static const Color successGreen = Color(0xFF22C55E);
-  static const Color warningAmber = Color(0xFFF59E0B);
-  static const Color dangerRed = Color(0xFFEF4444);
+  static const Color primarySeed = Color(0xFF6C7BFF);
+  static const Color accentViolet = Color(0xFF8B7CFF);
+  static const Color successGreen = Color(0xFF34D399);
+  static const Color warningAmber = Color(0xFFFBBF24);
+  static const Color dangerRed = Color(0xFFF87171);
+
+  static const Color bgDeep = Color(0xFF141722);
+  static const Color bgElevated = Color(0xFF1D2230);
+  static const Color pillSurface = Color(0xFF222736);
 
   static ThemeData darkTheme() {
     final scheme = ColorScheme.fromSeed(
       seedColor: primarySeed,
       brightness: Brightness.dark,
-      surface: const Color(0xFF0B0F19),
+      surface: bgDeep,
     );
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.dark,
       colorScheme: scheme,
-      scaffoldBackgroundColor: const Color(0xFF0B0F19),
+      scaffoldBackgroundColor: bgDeep,
       cardTheme: CardThemeData(
-        color: const Color(0xFF131A2A),
+        color: bgElevated,
         elevation: 0,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-          side: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
+          borderRadius: BorderRadius.circular(18),
+          side: BorderSide(color: Colors.white.withValues(alpha: 0.07)),
         ),
       ),
       appBarTheme: const AppBarTheme(
-        backgroundColor: Color(0xFF0B0F19),
+        backgroundColor: bgDeep,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         centerTitle: false,
       ),
       navigationBarTheme: NavigationBarThemeData(
-        backgroundColor: const Color(0xFF101626),
+        backgroundColor: const Color(0xFF171B27),
         indicatorColor: primarySeed.withValues(alpha: 0.22),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: const Color(0xFF0F1524),
+        fillColor: pillSurface,
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
         ),
       ),
     );
@@ -63,7 +67,7 @@ class AppTheme {
       cardTheme: CardThemeData(
         elevation: 0,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(18),
           side: BorderSide(color: Colors.black.withValues(alpha: 0.08)),
         ),
       ),
