@@ -1,0 +1,186 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+
+import '../models/instance_state.dart';
+
+class CommandExecResult {
+  final int exitCode;
+  final String output;
+
+  const CommandExecResult({
+    required this.exitCode,
+    required this.output,
+  });
+}
+
+class ProotChannel {
+  static const MethodChannel _method = MethodChannel('com.velocelab.go/proot');
+  static const EventChannel _logEvents =
+      EventChannel('com.velocelab.go/proot_logs');
+  static const EventChannel _stateEvents =
+      EventChannel('com.velocelab.go/proot_state');
+
+  bool get isSupportedPlatform => Platform.isAndroid;
+
+  Stream<LogEntry> logStream() {
+    if (!isSupportedPlatform) {
+      return const Stream<LogEntry>.empty();
+    }
+    return _logEvents.receiveBroadcastStream().map((event) {
+      if (event is Map) {
+        return LogEntry.fromMap(event);
+      }
+      return LogEntry(
+        timestamp: DateTime.now(),
+        stream: 'stdout',
+        line: event?.toString() ?? '',
+      );
+    });
+  }
+
+  Stream<Map<String, dynamic>> stateStream() {
+    if (!isSupportedPlatform) {
+      return const Stream<Map<String, dynamic>>.empty();
+    }
+    return _stateEvents.receiveBroadcastStream().map((event) {
+      if (event is Map) {
+        return Map<String, dynamic>.from(event);
+      }
+      return <String, dynamic>{};
+    });
+  }
+
+  Future<EnvironmentSnapshot> getEnvironmentStatus() async {
+    if (!isSupportedPlatform) {
+      return const EnvironmentSnapshot(
+        prootBinaryReady: false,
+        rootfsInstalled: false,
+        nodeInstalled: false,
+        veloceInstalled: false,
+        arch: 'non-android',
+      );
+    }
+    final res = await _method.invokeMethod<Map<dynamic, dynamic>>(
+      'getEnvironmentStatus',
+    );
+    return EnvironmentSnapshot.fromMap(res ?? const {});
+  }
+
+  Future<void> bootstrapEnvironment(AppConfig config) async {
+    if (!isSupportedPlatform) {
+      throw UnsupportedError('PRoot 原生运行环境仅支持在 Android 设备上运行');
+    }
+    await _method.invokeMethod<bool>(
+      'bootstrapEnvironment',
+      config.toBootstrapArgs(),
+    );
+  }
+
+  Future<void> startServer({
+    required int port,
+    required String mode,
+    required bool bindSdcard,
+  }) async {
+    if (!isSupportedPlatform) {
+      throw UnsupportedError('PRoot 服务仅支持在 Android 设备上启动');
+    }
+    await _method.invokeMethod<bool>('startServer', {
+      'port': port,
+      'mode': mode,
+      'bindSdcard': bindSdcard,
+    });
+  }
+
+  Future<void> stopServer() async {
+    if (!isSupportedPlatform) return;
+    await _method.invokeMethod<bool>('stopServer');
+  }
+
+  Future<CommandExecResult> execCommand(
+    String command, {
+    String workDir = '/opt/veloce-lab',
+    bool bindSdcard = false,
+  }) async {
+    if (!isSupportedPlatform) {
+      return const CommandExecResult(
+        exitCode: 1,
+        output: '当前非 Android 平台，无法调用 PRoot 环境。',
+      );
+    }
+    final res = await _method.invokeMethod<Map<dynamic, dynamic>>(
+      'execCommand',
+      {
+        'command': command,
+        'workDir': workDir,
+        'bindSdcard': bindSdcard,
+      },
+    );
+    return CommandExecResult(
+      exitCode: (res?['exitCode'] as num?)?.toInt() ?? -1,
+      output: (res?['output'] as String?) ?? '',
+    );
+  }
+
+  Future<CommandExecResult> updateVeloceLab({bool bindSdcard = false}) async {
+    if (!isSupportedPlatform) {
+      return const CommandExecResult(
+        exitCode: 1,
+        output: '当前非 Android 平台，无法更新 Veloce Lab。',
+      );
+    }
+    final res = await _method.invokeMethod<Map<dynamic, dynamic>>(
+      'updateVeloceLab',
+      {'bindSdcard': bindSdcard},
+    );
+    return CommandExecResult(
+      exitCode: (res?['exitCode'] as num?)?.toInt() ?? -1,
+      output: (res?['output'] as String?) ?? '',
+    );
+  }
+
+  Future<CommandExecResult> buildVeloceLab({bool bindSdcard = false}) async {
+    if (!isSupportedPlatform) {
+      return const CommandExecResult(
+        exitCode: 1,
+        output: '当前非 Android 平台，无法构建 Veloce Lab。',
+      );
+    }
+    final res = await _method.invokeMethod<Map<dynamic, dynamic>>(
+      'buildVeloceLab',
+      {'bindSdcard': bindSdcard},
+    );
+    return CommandExecResult(
+      exitCode: (res?['exitCode'] as num?)?.toInt() ?? -1,
+      output: (res?['output'] as String?) ?? '',
+    );
+  }
+
+  Future<String> readYumeriConfig() async {
+    if (!isSupportedPlatform) return '';
+    return (await _method.invokeMethod<String>('readYumeriConfig')) ?? '';
+  }
+
+  Future<void> writeYumeriConfig(String content) async {
+    if (!isSupportedPlatform) return;
+    await _method.invokeMethod<bool>('writeYumeriConfig', {
+      'content': content,
+    });
+  }
+
+  Future<void> resetEnvironment() async {
+    if (!isSupportedPlatform) return;
+    await _method.invokeMethod<bool>('resetEnvironment');
+  }
+
+  Future<void> requestIgnoreBatteryOptimizations() async {
+    if (!isSupportedPlatform) return;
+    await _method.invokeMethod<bool>('requestIgnoreBatteryOptimizations');
+  }
+
+  Future<void> openNotificationSettings() async {
+    if (!isSupportedPlatform) return;
+    await _method.invokeMethod<bool>('openNotificationSettings');
+  }
+}

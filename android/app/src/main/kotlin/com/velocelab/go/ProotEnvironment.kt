@@ -1,0 +1,712 @@
+package com.velocelab.go
+
+import android.content.Context
+import android.os.Build
+import android.system.Os
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
+import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+
+data class BootstrapConfig(
+    val useChinaMirror: Boolean = true,
+    val repoUrl: String = "https://github.com/veloce-ailab/veloce-lab.git",
+    val branch: String = "main",
+    val port: Int = 3000,
+    val runMode: String = "dev",
+    val bindSdcard: Boolean = false,
+    val customRootfsUrl: String? = null,
+    val nodeVersion: String = "24.9.0"
+)
+
+class ProotEnvironment(private val context: Context) {
+
+    val rootDir: File = File(context.filesDir, "proot_env")
+    val rootfsDir: File = File(rootDir, "rootfs")
+    val tmpDir: File = File(rootDir, "tmp")
+    val fakeProcDir: File = File(rootDir, "fake-proc")
+    val cacheDir: File = File(context.cacheDir, "proot-cache")
+
+    val nativeLibDir: File = File(context.applicationInfo.nativeLibraryDir)
+    val prootBinary: File = File(nativeLibDir, "libproot.so")
+    val prootLoader: File = File(nativeLibDir, "libproot-loader.so")
+
+    val veloceDirInRootfs: File = File(rootfsDir, "opt/veloce-lab")
+    val yumeriConfigFile: File = File(veloceDirInRootfs, "yumeri.json")
+    val rootfsMarker: File = File(rootfsDir, ".veloce_rootfs_ready_v2")
+    val nodeMarker: File = File(rootfsDir, "usr/local/bin/node")
+    val veloceMarker: File = File(veloceDirInRootfs, ".veloce_deps_ready")
+
+    fun detectUbuntuArch(): String {
+        val abis = Build.SUPPORTED_ABIS
+        for (abi in abis) {
+            when (abi) {
+                "arm64-v8a" -> return "arm64"
+                "x86_64" -> return "amd64"
+            }
+        }
+        return "arm64"
+    }
+
+    fun detectNodeArch(): String {
+        return when (detectUbuntuArch()) {
+            "amd64" -> "x64"
+            else -> "arm64"
+        }
+    }
+
+    fun isProotBinaryAvailable(): Boolean {
+        return prootBinary.exists() && prootBinary.canExecute()
+    }
+
+    fun isRootfsInstalled(): Boolean {
+        return rootfsMarker.exists() && File(rootfsDir, "bin/bash").exists()
+    }
+
+    fun isNodeInstalled(): Boolean {
+        return nodeMarker.exists()
+    }
+
+    fun isVeloceInstalled(): Boolean {
+        return veloceMarker.exists() && File(veloceDirInRootfs, "package.json").exists()
+    }
+
+    fun getRootfsCandidateUrls(config: BootstrapConfig): List<String> {
+        if (!config.customRootfsUrl.isNullOrBlank()) {
+            return listOf(config.customRootfsUrl)
+        }
+        val arch = detectUbuntuArch()
+        val f1 = "ubuntu-base-26.04.1-base-$arch.tar.gz"
+        val f2 = "ubuntu-base-26.04-base-$arch.tar.gz"
+        return if (config.useChinaMirror) {
+            listOf(
+                "https://mirrors.tuna.tsinghua.edu.cn/ubuntu-cdimage/ubuntu-base/releases/26.04/release/$f1",
+                "https://mirrors.tuna.tsinghua.edu.cn/ubuntu-cdimage/ubuntu-base/releases/26.04/release/$f2",
+                "https://mirrors.ustc.edu.cn/ubuntu-cdimage/ubuntu-base/releases/26.04/release/$f1",
+                "https://cdimage.ubuntu.com/ubuntu-base/releases/26.04/release/$f1"
+            )
+        } else {
+            listOf(
+                "https://cdimage.ubuntu.com/ubuntu-base/releases/26.04/release/$f1",
+                "https://cdimage.ubuntu.com/ubuntu-base/releases/26.04/release/$f2"
+            )
+        }
+    }
+
+    fun downloadRootfsWithFallback(
+        config: BootstrapConfig,
+        destFile: File,
+        onLog: (String) -> Unit,
+        onProgress: (percent: Int, message: String) -> Unit
+    ) {
+        val urls = getRootfsCandidateUrls(config)
+        var lastError: Throwable? = null
+        for (url in urls) {
+            try {
+                onLog("尝试下载 rootfs: $url")
+                downloadFile(url, destFile, onProgress)
+                return
+            } catch (e: Throwable) {
+                lastError = e
+                onLog("下载失败 (${e.message})，切换下一个镜像源...")
+            }
+        }
+        throw IllegalStateException("所有 rootfs 镜像源均下载失败: ${lastError?.message}", lastError)
+    }
+
+    fun ensureBaseDirectories() {
+        rootDir.mkdirs()
+        rootfsDir.mkdirs()
+        tmpDir.mkdirs()
+        fakeProcDir.mkdirs()
+        cacheDir.mkdirs()
+        writeFakeProcFiles()
+    }
+
+    private fun writeFakeProcFiles() {
+        // Android SELinux restricts reading several /proc files; bind fake files so Node.js & tools work smoothly.
+        val cpus = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+        val statBuilder = StringBuilder()
+        statBuilder.append("cpu  1000 0 1000 100000 0 0 0 0 0 0\n")
+        for (i in 0 until cpus) {
+            statBuilder.append("cpu$i 500 0 500 50000 0 0 0 0 0 0\n")
+        }
+        statBuilder.append("intr 0\nctxt 10000\nbtime 1700000000\nprocesses 100\nprocs_running 1\nprocs_blocked 0\n")
+
+        File(fakeProcDir, "stat").writeText(statBuilder.toString())
+        File(fakeProcDir, "loadavg").writeText("0.15 0.10 0.05 1/100 1000\n")
+        File(fakeProcDir, "uptime").writeText("12345.67 23456.78\n")
+        File(fakeProcDir, "version").writeText("Linux version 6.6.0-android-proot (gcc) #1 SMP PREEMPT\n")
+        File(fakeProcDir, "vmstat").writeText("nr_free_pages 50000\nnr_inactive_anon 10000\nnr_active_anon 20000\n")
+    }
+
+    fun downloadFile(
+        urlStr: String,
+        destFile: File,
+        onProgress: (percent: Int, message: String) -> Unit
+    ) {
+        destFile.parentFile?.mkdirs()
+        var currentUrl = urlStr
+        var redirects = 0
+        var connection: HttpURLConnection
+
+        while (true) {
+            connection = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 30_000
+                readTimeout = 60_000
+                instanceFollowRedirects = false
+                setRequestProperty("User-Agent", "VeloceLabGo/0.1 (Android PRoot)")
+            }
+            val code = connection.responseCode
+            if (code in 300..399) {
+                val location = connection.getHeaderField("Location")
+                    ?: throw IllegalStateException("HTTP $code without Location header")
+                connection.disconnect()
+                currentUrl = URL(URL(currentUrl), location).toString()
+                redirects++
+                if (redirects > 8) throw IllegalStateException("Too many HTTP redirects")
+            } else if (code in 200..299) {
+                break
+            } else {
+                connection.disconnect()
+                throw IllegalStateException("HTTP $code downloading $currentUrl")
+            }
+        }
+
+        val totalBytes = connection.contentLengthLong
+        val tempFile = File(destFile.parentFile, "${destFile.name}.part")
+        try {
+            BufferedInputStream(connection.inputStream, 65536).use { input ->
+                BufferedOutputStream(FileOutputStream(tempFile), 65536).use { output ->
+                    val buffer = ByteArray(65536)
+                    var downloaded = 0L
+                    var lastPercent = -1
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read == -1) break
+                        output.write(buffer, 0, read)
+                        downloaded += read
+                        if (totalBytes > 0) {
+                            val pct = ((downloaded * 100) / totalBytes).toInt().coerceIn(0, 100)
+                            if (pct != lastPercent) {
+                                lastPercent = pct
+                                val mbDone = String.format("%.1f", downloaded / 1048576.0)
+                                val mbTotal = String.format("%.1f", totalBytes / 1048576.0)
+                                onProgress(pct, "正在下载 rootfs ($mbDone / $mbTotal MB)")
+                            }
+                        }
+                    }
+                }
+            }
+            if (destFile.exists()) destFile.delete()
+            if (!tempFile.renameTo(destFile)) {
+                tempFile.copyTo(destFile, overwrite = true)
+                tempFile.delete()
+            }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    fun extractTarGz(
+        tarGzFile: File,
+        targetDir: File,
+        onProgress: (percent: Int, message: String) -> Unit
+    ) {
+        if (targetDir.exists()) {
+            targetDir.deleteRecursively()
+        }
+        targetDir.mkdirs()
+        val totalSize = tarGzFile.length().coerceAtLeast(1L)
+        var entryCount = 0
+        val pendingHardlinks = mutableListOf<Triple<File, File, Int>>()
+
+        FileInputStream(tarGzFile).use { fis ->
+            val countingStream = object : BufferedInputStream(fis, 65536) {
+                var bytesReadTotal = 0L
+                override fun read(b: ByteArray, off: Int, len: Int): Int {
+                    val r = super.read(b, off, len)
+                    if (r > 0) bytesReadTotal += r
+                    return r
+                }
+            }
+            GzipCompressorInputStream(countingStream).use { gzis ->
+                TarArchiveInputStream(gzis).use { tais ->
+                    var lastPercent = -1
+                    var entry: TarArchiveEntry? = tais.nextEntry
+                    while (entry != null) {
+                        val name = entry.name.removePrefix("./").removePrefix("/")
+                        if (name.isNotEmpty() && !name.contains("..")) {
+                            val outFile = File(targetDir, name)
+                            when {
+                                entry.isDirectory -> {
+                                    outFile.mkdirs()
+                                    applyMode(outFile, entry.mode)
+                                }
+                                entry.isSymbolicLink -> {
+                                    outFile.parentFile?.mkdirs()
+                                    if (outFile.exists() || isSymlink(outFile)) {
+                                        outFile.delete()
+                                    }
+                                    try {
+                                        Os.symlink(entry.linkName, outFile.absolutePath)
+                                    } catch (_: Throwable) {
+                                        // Best-effort symlink creation
+                                    }
+                                }
+                                entry.isLink -> {
+                                    val linkTarget = File(
+                                        targetDir,
+                                        entry.linkName.removePrefix("./").removePrefix("/")
+                                    )
+                                    if (linkTarget.exists() || isSymlink(linkTarget)) {
+                                        createHardlinkOrFallback(linkTarget, outFile, entry.mode)
+                                    } else {
+                                        pendingHardlinks.add(Triple(linkTarget, outFile, entry.mode))
+                                    }
+                                }
+                                entry.isFile -> {
+                                    outFile.parentFile?.mkdirs()
+                                    if (outFile.exists() || isSymlink(outFile)) {
+                                        outFile.delete()
+                                    }
+                                    BufferedOutputStream(FileOutputStream(outFile), 32768).use { bos ->
+                                        tais.copyTo(bos)
+                                    }
+                                    applyMode(outFile, entry.mode)
+                                }
+                            }
+                        }
+
+                        entryCount++
+                        if (entryCount % 120 == 0) {
+                            val pct = ((countingStream.bytesReadTotal * 100) / totalSize).toInt().coerceIn(0, 99)
+                            if (pct != lastPercent) {
+                                lastPercent = pct
+                                onProgress(pct, "正在解压 Ubuntu rootfs ($entryCount 文件)...")
+                            }
+                        }
+                        entry = tais.nextEntry
+                    }
+                }
+            }
+        }
+
+        for ((linkTarget, outFile, mode) in pendingHardlinks) {
+            createHardlinkOrFallback(linkTarget, outFile, mode)
+        }
+
+        onProgress(100, "Ubuntu rootfs 解压完成 ($entryCount 文件)")
+    }
+
+    private fun createHardlinkOrFallback(linkTarget: File, outFile: File, mode: Int) {
+        outFile.parentFile?.mkdirs()
+        if (outFile.exists() || isSymlink(outFile)) {
+            outFile.delete()
+        }
+        try {
+            Os.link(linkTarget.absolutePath, outFile.absolutePath)
+            return
+        } catch (_: Throwable) {
+            // Android SELinux often denies link(2) on app_data_file.
+            // Prefer a relative symlink (0 extra disk space and preserves target +x permissions),
+            // which is critical for Ubuntu 26.04's multicall coreutils hardlinks.
+        }
+        try {
+            val relTarget = linkTarget.toRelativeString(outFile.parentFile!!)
+            Os.symlink(relTarget, outFile.absolutePath)
+            return
+        } catch (_: Throwable) {
+        }
+        if (linkTarget.exists()) {
+            linkTarget.copyTo(outFile, overwrite = true)
+            val effectiveMode = if (mode != 0) mode else 0b111_101_101
+            applyMode(outFile, effectiveMode)
+        }
+    }
+
+    private fun isSymlink(file: File): Boolean {
+        return try {
+            val lstat = Os.lstat(file.absolutePath)
+            (lstat.st_mode and 0xF000) == 0xA000
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun applyMode(file: File, mode: Int) {
+        try {
+            Os.chmod(file.absolutePath, mode and 0x1FF)
+        } catch (_: Throwable) {
+            if ((mode and 0x49) != 0) {
+                file.setExecutable(true, false)
+            }
+        }
+    }
+
+    fun configureRootfsBase(config: BootstrapConfig) {
+        // DNS & hosts
+        val etcDir = File(rootfsDir, "etc")
+        etcDir.mkdirs()
+        File(etcDir, "resolv.conf").writeText(
+            """
+            nameserver 223.5.5.5
+            nameserver 119.29.29.29
+            nameserver 8.8.8.8
+            nameserver 1.1.1.1
+            """.trimIndent() + "\n"
+        )
+        File(etcDir, "hosts").writeText(
+            """
+            127.0.0.1 localhost veloce-go
+            ::1 localhost ip6-localhost ip6-loopback
+            """.trimIndent() + "\n"
+        )
+
+        // Ensure /tmp and /opt exist with proper permissions
+        val rootfsTmp = File(rootfsDir, "tmp")
+        rootfsTmp.mkdirs()
+        applyMode(rootfsTmp, 0b111_111_111)
+        File(rootfsDir, "opt").mkdirs()
+        File(rootfsDir, "root").mkdirs()
+        File(rootfsDir, "usr/local/bin").mkdirs()
+
+        configureAptSources(config)
+        writeHelperScripts(config)
+        rootfsMarker.writeText("ok\n")
+    }
+
+    fun configureAptSources(config: BootstrapConfig) {
+        val aptConfDir = File(rootfsDir, "etc/apt/apt.conf.d")
+        aptConfDir.mkdirs()
+        // Disable _apt privilege drop inside PRoot to avoid permission/DNS issues on Android.
+        File(aptConfDir, "99proot").writeText(
+            """
+            APT::Sandbox::User "root";
+            Acquire::Retries "3";
+            """.trimIndent() + "\n"
+        )
+
+        val sourcesDir = File(rootfsDir, "etc/apt/sources.list.d")
+        sourcesDir.mkdirs()
+        val arch = detectUbuntuArch()
+        // Use HTTP for APT mirrors because ubuntu-base does not preinstall ca-certificates,
+        // and APT verifies package integrity via Signed-By GPG keys.
+        // Note: arm64 packages live in ubuntu-ports, while amd64 lives in ubuntu.
+        val uri = when {
+            arch == "arm64" && config.useChinaMirror -> "http://mirrors.tuna.tsinghua.edu.cn/ubuntu-ports/"
+            arch == "arm64" -> "http://ports.ubuntu.com/ubuntu-ports/"
+            config.useChinaMirror -> "http://mirrors.tuna.tsinghua.edu.cn/ubuntu/"
+            else -> "http://archive.ubuntu.com/ubuntu/"
+        }
+
+        File(sourcesDir, "ubuntu.sources").writeText(
+            """
+            Types: deb
+            URIs: $uri
+            Suites: resolute resolute-updates resolute-backports resolute-security
+            Components: main universe restricted multiverse
+            Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+            """.trimIndent() + "\n"
+        )
+    }
+
+    fun writeHelperScripts(config: BootstrapConfig) {
+        configureAptSources(config)
+        val binDir = File(rootfsDir, "usr/local/bin")
+        binDir.mkdirs()
+
+        val nodeArch = detectNodeArch()
+        val nodeBaseUrl = if (config.useChinaMirror) {
+            "https://npmmirror.com/mirrors/node"
+        } else {
+            "https://nodejs.org/dist"
+        }
+        val npmRegistry = if (config.useChinaMirror) {
+            "https://registry.npmmirror.com"
+        } else {
+            "https://registry.npmjs.org"
+        }
+
+        val installRuntimeScript = File(binDir, "veloce-install-runtime.sh")
+        installRuntimeScript.writeText(
+            """
+            #!/usr/bin/env bash
+            set -euo pipefail
+            export DEBIAN_FRONTEND=noninteractive
+            export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+            echo "[Veloce Go] Updating apt package index..."
+            apt-get update -y
+
+            echo "[Veloce Go] Installing system dependencies (git, curl, python3, build tools)..."
+            apt-get install -y --no-install-recommends \
+              ca-certificates curl git xz-utils python3 python3-setuptools build-essential pkg-config make g++ procps bash iproute2
+
+            if [ ! -x /usr/local/bin/node ]; then
+              NODE_TAR="$(curl -fsSL "${nodeBaseUrl}/latest-v24.x/SHASUMS256.txt" | grep -oE "node-v24\\.[0-9]+\\.[0-9]+-linux-${nodeArch}\\.tar\\.xz" | head -n 1 || true)"
+              if [ -n "${'$'}{NODE_TAR}" ]; then
+                NODE_URL="${nodeBaseUrl}/latest-v24.x/${'$'}{NODE_TAR}"
+              else
+                NODE_TAR="node-v24.9.0-linux-${nodeArch}.tar.xz"
+                NODE_URL="${nodeBaseUrl}/v24.9.0/${'$'}{NODE_TAR}"
+              fi
+              echo "[Veloce Go] Downloading ${'$'}{NODE_TAR}..."
+              curl -fL --retry 3 -o "/tmp/${'$'}{NODE_TAR}" "${'$'}{NODE_URL}"
+              echo "[Veloce Go] Extracting Node.js to /usr/local..."
+              tar -xJf "/tmp/${'$'}{NODE_TAR}" -C /usr/local --strip-components=1
+              rm -f "/tmp/${'$'}{NODE_TAR}"
+            fi
+
+            echo "[Veloce Go] Node version: $(node -v)"
+            echo "[Veloce Go] Configuring npm registry & corepack..."
+            npm config set registry "${npmRegistry}" || true
+            export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+            export COREPACK_NPM_REGISTRY="${npmRegistry}"
+            if ! command -v corepack >/dev/null 2>&1; then
+              npm install -g corepack
+            fi
+            corepack enable || true
+            echo "[Veloce Go] Runtime environment ready!"
+            """.trimIndent() + "\n"
+        )
+        applyMode(installRuntimeScript, 0b111_101_101)
+
+        val installAppScript = File(binDir, "veloce-install-app.sh")
+        installAppScript.writeText(
+            """
+            #!/usr/bin/env bash
+            set -euo pipefail
+            export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+            export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+            export COREPACK_NPM_REGISTRY="${npmRegistry}"
+            export YARN_NPM_REGISTRY_SERVER="${npmRegistry}"
+
+            TARGET="/opt/veloce-lab"
+            REPO_URL="${config.repoUrl}"
+            BRANCH="${config.branch}"
+            PORT="${config.port}"
+            MODE="${config.runMode}"
+
+            if [ -d "${'$'}{TARGET}/.git" ]; then
+              echo "[Veloce Go] Repository already exists, updating..."
+              git -C "${'$'}{TARGET}" fetch --prune origin || true
+              git -C "${'$'}{TARGET}" pull --ff-only origin "${'$'}{BRANCH}" || true
+            else
+              rm -rf "${'$'}{TARGET}"
+              echo "[Veloce Go] Cloning ${'$'}{REPO_URL} (branch: ${'$'}{BRANCH})..."
+              git clone --branch "${'$'}{BRANCH}" --depth 1 "${'$'}{REPO_URL}" "${'$'}{TARGET}"
+            fi
+
+            cd "${'$'}{TARGET}"
+
+            if [ ! -f yumeri.json ] && [ -f scripts/yumeri.json ]; then
+              echo "[Veloce Go] Initializing yumeri.json from scripts/yumeri.json..."
+              cp scripts/yumeri.json yumeri.json
+            fi
+
+            if [ -f yumeri.json ]; then
+              node -e '
+                const fs = require("fs");
+                const cfg = JSON.parse(fs.readFileSync("yumeri.json", "utf8"));
+                cfg.core = cfg.core || {};
+                cfg.core.port = Number(process.argv[1]);
+                fs.writeFileSync("yumeri.json", JSON.stringify(cfg, null, 2) + "\n");
+              ' "${'$'}{PORT}"
+            fi
+
+            echo "[Veloce Go] Preparing Yarn & installing dependencies (this may take a few minutes)..."
+            corepack prepare yarn@4.14.1 --activate || true
+            yarn install
+
+            if [ "${'$'}{MODE}" = "prod" ]; then
+              echo "[Veloce Go] Building Veloce Lab packages in dependency order (prod mode)..."
+              /usr/local/bin/veloce-build.sh
+            fi
+
+            touch "${'$'}{TARGET}/.veloce_deps_ready"
+            echo "[Veloce Go] Veloce Lab installation completed!"
+            """.trimIndent() + "\n"
+        )
+        applyMode(installAppScript, 0b111_101_101)
+
+        val buildScript = File(binDir, "veloce-build.sh")
+        buildScript.writeText(
+            """
+            #!/usr/bin/env bash
+            set -euo pipefail
+            export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+            export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+            export NODE_OPTIONS="${'$'}{NODE_OPTIONS:---max-old-space-size=2048}"
+
+            cd /opt/veloce-lab
+            echo "[Veloce Go] Building all workspaces in topological dependency order (yarn workspaces foreach -At run build)..."
+            yarn workspaces foreach -At run build
+            echo "[Veloce Go] Build completed successfully!"
+            """.trimIndent() + "\n"
+        )
+        applyMode(buildScript, 0b111_101_101)
+
+        val startScript = File(binDir, "veloce-start.sh")
+        startScript.writeText(
+            """
+            #!/usr/bin/env bash
+            set -euo pipefail
+            export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+            export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+            export HOME="/root"
+
+            PORT="${'$'}{1:-${config.port}}"
+            MODE="${'$'}{2:-${config.runMode}}"
+            TARGET="/opt/veloce-lab"
+
+            cd "${'$'}{TARGET}"
+
+            if [ -f yumeri.json ]; then
+              node -e '
+                const fs = require("fs");
+                const cfg = JSON.parse(fs.readFileSync("yumeri.json", "utf8"));
+                cfg.core = cfg.core || {};
+                cfg.core.port = Number(process.argv[1]);
+                fs.writeFileSync("yumeri.json", JSON.stringify(cfg, null, 2) + "\n");
+              ' "${'$'}{PORT}" || true
+            fi
+
+            echo "[Veloce Go] Starting Veloce Lab on port ${'$'}{PORT} (mode: ${'$'}{MODE})..."
+            if [ "${'$'}{MODE}" = "prod" ]; then
+              exec yarn start
+            else
+              exec yarn dev
+            fi
+            """.trimIndent() + "\n"
+        )
+        applyMode(startScript, 0b111_101_101)
+
+        val updateScript = File(binDir, "veloce-update.sh")
+        updateScript.writeText(
+            """
+            #!/usr/bin/env bash
+            set -euo pipefail
+            export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+            export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+
+            cd /opt/veloce-lab
+            echo "[Veloce Go] Fetching latest changes from origin..."
+            git fetch --prune origin
+            git pull --ff-only
+            echo "[Veloce Go] Updating dependencies..."
+            yarn install
+            if [ "${config.runMode}" = "prod" ]; then
+              echo "[Veloce Go] Rebuilding workspaces in dependency order..."
+              /usr/local/bin/veloce-build.sh
+            fi
+            touch /opt/veloce-lab/.veloce_deps_ready
+            echo "[Veloce Go] Update finished!"
+            """.trimIndent() + "\n"
+        )
+        applyMode(updateScript, 0b111_101_101)
+    }
+
+    fun buildProotProcessBuilder(
+        command: List<String>,
+        workDir: String = "/root",
+        bindSdcard: Boolean = false
+    ): ProcessBuilder {
+        ensureBaseDirectories()
+
+        if (!isProotBinaryAvailable()) {
+            throw IllegalStateException(
+                "未找到 libproot.so (${prootBinary.absolutePath})。请运行 scripts/fetch_proot_libs.sh 拉取 PRoot 原生库后再构建 APK。"
+            )
+        }
+
+        val args = mutableListOf(
+            prootBinary.absolutePath,
+            "--kill-on-exit",
+            "--link2symlink",
+            "-0",
+            "-r", rootfsDir.absolutePath,
+            "-w", workDir,
+            "-b", "/dev",
+            "-b", "/dev/urandom:/dev/random",
+            "-b", "/proc",
+            "-b", "/sys",
+            "-b", "${File(fakeProcDir, "stat").absolutePath}:/proc/stat",
+            "-b", "${File(fakeProcDir, "loadavg").absolutePath}:/proc/loadavg",
+            "-b", "${File(fakeProcDir, "uptime").absolutePath}:/proc/uptime",
+            "-b", "${File(fakeProcDir, "version").absolutePath}:/proc/version",
+            "-b", "${File(fakeProcDir, "vmstat").absolutePath}:/proc/vmstat",
+            "-b", "${File(rootfsDir, "tmp").absolutePath}:/dev/shm"
+        )
+
+        if (bindSdcard) {
+            val sdcard = File("/sdcard")
+            if (sdcard.exists()) {
+                args.add("-b")
+                args.add("/sdcard:/sdcard")
+            }
+        }
+
+        args.add("/usr/bin/env")
+        args.add("-i")
+        args.add("HOME=/root")
+        args.add("USER=root")
+        args.add("TERM=xterm-256color")
+        args.add("LANG=C.UTF-8")
+        args.add("PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+        args.add("COREPACK_ENABLE_DOWNLOAD_PROMPT=0")
+        args.addAll(command)
+
+        val pb = ProcessBuilder(args)
+        pb.redirectErrorStream(false)
+        val env = pb.environment()
+        env["PROOT_TMP_DIR"] = tmpDir.absolutePath
+        env["PROOT_NO_SECCOMP"] = "1"
+        env["LD_LIBRARY_PATH"] = nativeLibDir.absolutePath
+        if (prootLoader.exists()) {
+            env["PROOT_LOADER"] = prootLoader.absolutePath
+        }
+        return pb
+    }
+
+    fun calculateDiskUsageBytes(): Long {
+        if (!rootDir.exists()) return 0L
+        var total = 0L
+        val stack = ArrayDeque<File>()
+        stack.add(rootDir)
+        while (stack.isNotEmpty()) {
+            val current = stack.removeLast()
+            if (isSymlink(current)) continue
+            if (current.isDirectory) {
+                current.listFiles()?.forEach { stack.add(it) }
+            } else {
+                total += current.length()
+            }
+        }
+        return total
+    }
+
+    fun readYumeriConfig(): String {
+        return if (yumeriConfigFile.exists()) {
+            yumeriConfigFile.readText()
+        } else {
+            ""
+        }
+    }
+
+    fun writeYumeriConfig(content: String) {
+        yumeriConfigFile.parentFile?.mkdirs()
+        yumeriConfigFile.writeText(content)
+    }
+
+    fun resetEnvironment() {
+        rootDir.deleteRecursively()
+        cacheDir.deleteRecursively()
+    }
+}
