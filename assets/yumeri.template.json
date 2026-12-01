@@ -103,6 +103,7 @@
     "@velocelab/connector": {},
     "@velocelab/sandbox": {},
     "@velocelab/device-local": {},
+    "@velocelab/device-ssh": {},
     "@velocelab/desktop": {},
     "@velocelab/skill": {},
     "@velocelab/mcp": {},

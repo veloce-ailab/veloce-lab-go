@@ -232,6 +232,7 @@ class MainActivity : FlutterActivity() {
                 val bindSdcard = call.argument<Boolean>("bindSdcard") ?: false
                 val useProotCompat = call.argument<Boolean>("useProotCompat") ?: false
                 val keepData = call.argument<Boolean>("keepData") ?: true
+                val upgrade = call.argument<Boolean>("upgrade") ?: false
                 val env = ProotEnvironment(applicationContext)
                 val cfg = BootstrapConfig(
                     port = call.argument<Int>("port") ?: 3000,
@@ -259,7 +260,7 @@ class MainActivity : FlutterActivity() {
                 }
                 execInProot(
                     command = "/usr/local/bin/veloce-install-app.sh " +
-                        "${cfg.port} ${if (keepData) 1 else 0} 0",
+                        "${cfg.port} ${if (keepData) 1 else 0} ${if (upgrade) 1 else 0}",
                     workDir = "/opt/veloce-lab",
                     bindSdcard = bindSdcard,
                     useProotCompat = useProotCompat,

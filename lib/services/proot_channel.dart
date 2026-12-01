@@ -192,6 +192,7 @@ class ProotChannel {
     bool bindSdcard = false,
     bool useProotCompat = false,
     bool keepData = true,
+    bool upgrade = false,
   }) async {
     if (!isSupportedPlatform) {
       return const CommandExecResult(
@@ -206,6 +207,7 @@ class ProotChannel {
         'bindSdcard': bindSdcard,
         'useProotCompat': useProotCompat,
         'keepData': keepData,
+        'upgrade': upgrade,
       },
     );
     return CommandExecResult(

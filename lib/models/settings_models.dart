@@ -444,17 +444,22 @@ class PluginUpdateInfo {
 
   factory PluginUpdateInfo.fromJson(Map<String, dynamic> json) {
     final rawVersions = json['versions'];
+    final current = (json['currentVersion'] ?? '').toString();
+    final available = (json['availableVersion'] ?? '').toString();
+    final computedHasUpdate = json.containsKey('hasUpdate')
+        ? json['hasUpdate'] == true
+        : (available.isNotEmpty && current.isNotEmpty && available != current);
     return PluginUpdateInfo(
       name: (json['name'] ?? '').toString(),
-      currentVersion: (json['currentVersion'] ?? '').toString(),
-      availableVersion: (json['availableVersion'] ?? '').toString(),
+      currentVersion: current,
+      availableVersion: available,
       versions: rawVersions is List
           ? rawVersions.map((e) => e.toString()).toList()
           : const [],
       registryAvailable: json['registryAvailable'] == true,
       packageFound: json['packageFound'] == true,
       fixedVersion: json['fixedVersion']?.toString(),
-      hasUpdate: json['hasUpdate'] == true,
+      hasUpdate: computedHasUpdate,
     );
   }
 }

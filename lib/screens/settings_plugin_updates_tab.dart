@@ -117,8 +117,34 @@ class _SettingsPluginUpdatesPageState extends State<SettingsPluginUpdatesPage> {
     );
     if (confirmed != true || !mounted) return;
 
+    if (widget.instanceController.isRemoteMode) {
+      final targets = _results.where((r) => r.hasUpdate).toList();
+      var failed = 0;
+      for (final item in targets) {
+        final err = await widget.settingsController.installPlugin(
+          name: item.name,
+          version: item.availableVersion.isNotEmpty
+              ? item.availableVersion
+              : 'latest',
+        );
+        if (err != null) failed++;
+      }
+      if (!mounted) return;
+      showSettingsSnack(
+        context,
+        failed == 0
+            ? '已通过服务端更新 ${targets.length} 个插件'
+            : '更新完成，其中 $failed 个插件失败',
+      );
+      await _check();
+      return;
+    }
+
     await widget.instanceController.stopServer();
-    final ok = await widget.instanceController.reinstallVeloceLab(keepData: true);
+    final ok = await widget.instanceController.reinstallVeloceLab(
+      keepData: true,
+      upgrade: true,
+    );
     if (!mounted) return;
     showSettingsSnack(
       context,

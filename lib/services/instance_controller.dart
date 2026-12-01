@@ -342,7 +342,10 @@ class InstanceController extends ChangeNotifier {
   /// [keepData] is the whole point of this entry point: the database, uploaded
   /// files and memories live under `/opt/veloce-lab/data`, and a reinstall that
   /// kept them is how a broken application is repaired without losing anything.
-  Future<bool> reinstallVeloceLab({bool keepData = true}) async {
+  Future<bool> reinstallVeloceLab({
+    bool keepData = true,
+    bool upgrade = false,
+  }) async {
     if (_isReinstalling) return false;
     _isReinstalling = true;
     _appendSystemLog(
@@ -365,6 +368,7 @@ class InstanceController extends ChangeNotifier {
         bindSdcard: _config.bindSdcard,
         useProotCompat: _config.useProotCompat,
         keepData: keepData,
+        upgrade: upgrade,
       );
       await refreshStatus();
       return res.exitCode == 0;

@@ -770,7 +770,41 @@ class ProotEnvironment(private val context: Context) {
         return unavailable
     }
 
+    private fun fetchOnlineTemplate(): String? {
+        val urls = listOf(
+            YumeriManifest.ONLINE_TEMPLATE_URL,
+            YumeriManifest.ONLINE_TEMPLATE_MIRROR_URL,
+        )
+        for (urlStr in urls) {
+            try {
+                val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 10_000
+                    readTimeout = 10_000
+                    requestMethod = "GET"
+                    setRequestProperty("Accept", "application/json, text/plain, */*")
+                }
+                val code = conn.responseCode
+                val body = if (code in 200..299) {
+                    conn.inputStream.bufferedReader().use { it.readText() }
+                } else {
+                    null
+                }
+                conn.disconnect()
+                if (!body.isNullOrBlank() && YumeriManifest.isValid(body)) {
+                    ProotRuntimeBus.emitLog("system", "已在线获取最新 yumeri.json 模板: $urlStr")
+                    return body
+                }
+            } catch (_: Throwable) {
+                // Try next URL or fall back to bundled template
+            }
+        }
+        ProotRuntimeBus.emitLog("system", "在线获取 yumeri.json 模板失败，回退使用本地内置模板")
+        return null
+    }
+
     private fun readBundledTemplate(): String {
+        val online = fetchOnlineTemplate()
+        if (online != null) return online
         val fromAssets = try {
             context.assets.open(YumeriManifest.TEMPLATE_ASSET)
                 .bufferedReader()

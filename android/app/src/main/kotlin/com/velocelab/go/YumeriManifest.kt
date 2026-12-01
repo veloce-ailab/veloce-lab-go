@@ -20,6 +20,10 @@ object YumeriManifest {
 
     /** Template bundled with the app, used when no configuration exists yet. */
     const val TEMPLATE_ASSET = "yumeri.template.json"
+    const val ONLINE_TEMPLATE_URL =
+        "https://raw.githubusercontent.com/veloce-ailab/veloce-lab/main/scripts/yumeri.json"
+    const val ONLINE_TEMPLATE_MIRROR_URL =
+        "https://cdn.jsdelivr.net/gh/veloce-ailab/veloce-lab@main/scripts/yumeri.json"
 
     const val DEFAULT_PORT = 3000
 
@@ -39,7 +43,7 @@ object YumeriManifest {
      * Packages the registry does not serve. Keeping one in the manifest fails
      * the whole `yarn install`, so they are skipped and reported instead.
      */
-    val UNPUBLISHED = setOf("@velocelab/device-ssh")
+    val UNPUBLISHED = emptySet<String>()
 
     /**
      * Parse a configuration document and return the packages it declares,
