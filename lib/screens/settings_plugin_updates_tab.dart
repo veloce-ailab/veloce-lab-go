@@ -3,15 +3,12 @@ import 'package:flutter/material.dart';
 import '../models/settings_models.dart';
 import '../services/instance_controller.dart';
 import '../services/settings_controller.dart';
+import '../services/veloce_api_modules_ext.dart';
 import '../theme/app_theme.dart';
 import '../widgets/settings_common.dart';
 
-/// Checks whether the plugin packages this deployment declares have newer
-/// versions published.
-///
-/// The check reads the registry from the device rather than asking the backend,
-/// because the moment a version check matters most is the moment the backend is
-/// broken. The installed side comes from the deployment's own `node_modules`.
+/// Checks whether installed plugins have newer versions published via the
+/// Web backend's `update-checker` API (`POST /api/user/update-checker/check`).
 class SettingsPluginUpdatesPage extends StatefulWidget {
   final SettingsController settingsController;
   final InstanceController instanceController;
@@ -43,18 +40,55 @@ class _SettingsPluginUpdatesPageState extends State<SettingsPluginUpdatesPage> {
 
   Future<void> _check() async {
     if (_loading) return;
+    if (!widget.instanceController.httpHealthy) {
+      setState(() {
+        _checked = true;
+        _results = const [];
+        _error = '服务端未运行，无法通过 Web 后端检查插件更新。';
+      });
+      return;
+    }
     setState(() {
       _loading = true;
       _error = null;
     });
-    final results = await widget.instanceController.checkPluginUpdates();
-    if (!mounted) return;
-    setState(() {
-      _loading = false;
-      _checked = true;
-      _results = results;
-      _error = results.isEmpty ? '未能读取到插件清单，请先在「设置 → 插件管理」确认部署状态。' : null;
-    });
+    try {
+      if (widget.settingsController.plugins.isEmpty) {
+        await widget.settingsController.refreshPlugins();
+      }
+      final names = widget.settingsController.plugins
+          .map((p) => p.name)
+          .where((n) => n.isNotEmpty)
+          .toSet()
+          .toList();
+      if (names.isEmpty) {
+        if (!mounted) return;
+        setState(() {
+          _loading = false;
+          _checked = true;
+          _results = const [];
+          _error = '未能从服务端获取到已安装插件列表，请确认已登录管理员账号。';
+        });
+        return;
+      }
+      final results = await widget.settingsController.chatController.api
+          .checkPluginUpdatesViaBackend(names);
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _checked = true;
+        _results = results;
+        _error = results.isEmpty ? '服务端未返回插件更新信息。' : null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _checked = true;
+        _results = const [];
+        _error = '检查更新失败: $e';
+      });
+    }
   }
 
   Future<void> _updateAll() async {

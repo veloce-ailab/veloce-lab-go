@@ -513,8 +513,8 @@ class _LeftWorkspaceDrawerState extends State<LeftWorkspaceDrawer> {
                       const SizedBox(width: 8),
                       TapScale(
                         borderRadius: BorderRadius.circular(20),
-                        onTap: () async {
-                          await chat.createNewSession();
+                        onTap: () {
+                          chat.startNewChatDraft();
                           if (context.mounted) Navigator.of(context).pop();
                         },
                         child: Container(

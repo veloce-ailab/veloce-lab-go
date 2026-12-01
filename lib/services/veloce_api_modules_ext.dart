@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../models/settings_models.dart';
 import 'veloce_api_client.dart';
 
 /// Typed API extensions for Phase 3 & Phase 4 modules:
@@ -598,4 +599,21 @@ extension VeloceModulesApiExt on VeloceApiClient {
 
   Future<List<Map<String, dynamic>>> fetchGuideSteps() async =>
       _list(await getJson('/api/guide/steps'), 'steps');
+
+  // Update Checker (Web backend)
+  Future<List<PluginUpdateInfo>> checkPluginUpdatesViaBackend(
+    List<String> names,
+  ) async {
+    final data = _m(await postJson('/api/user/update-checker/check', {
+      'names': names,
+    }));
+    final raw = data['plugins'];
+    if (raw is List) {
+      return raw
+          .whereType<Map>()
+          .map((e) => PluginUpdateInfo.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    }
+    return const [];
+  }
 }

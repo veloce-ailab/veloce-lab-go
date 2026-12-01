@@ -52,6 +52,7 @@ class ChatController extends ChangeNotifier {
   bool _isStreaming = false;
   bool _authRequired = false;
   bool _hasInitialSynced = false;
+  bool _inNewChatDraft = false;
 
   String _activeRunId = '';
   String _streamingContent = '';
@@ -511,8 +512,8 @@ class ChatController extends ChangeNotifier {
         }
       }
 
-      // Auto-select latest session if none active
-      if (_activeSession == null && filteredSessions.isNotEmpty) {
+      // Auto-select latest session if none active and user is not in a new-chat draft
+      if (_activeSession == null && !_inNewChatDraft && filteredSessions.isNotEmpty) {
         await selectSession(filteredSessions.first.id);
       } else if (_activeSession != null) {
         await refreshActiveSession();
@@ -566,6 +567,7 @@ class ChatController extends ChangeNotifier {
   }
 
   Future<void> selectSession(String sessionId) async {
+    _inNewChatDraft = false;
     _isLoadingSession = true;
     _errorMessage = null;
     notifyListeners();
@@ -632,7 +634,24 @@ class ChatController extends ChangeNotifier {
     } catch (_) {}
   }
 
-  Future<ChatSessionItem?> createNewSession({String? title}) async {
+  /// Enters a clean draft state for a new conversation without creating an
+  /// empty session on the server yet. The session is created on first send.
+  void startNewChatDraft() {
+    _inNewChatDraft = true;
+    _activeSession = null;
+    _usage = const SessionUsageInfo();
+    _runtypeState = const RuntypeState();
+    _sessionTasks = const [];
+    _pendingApprovals = const [];
+    _pendingAttachments.clear();
+    _errorMessage = null;
+    notifyListeners();
+  }
+
+  Future<ChatSessionItem?> createNewSession({
+    String? title,
+    bool clearAttachments = true,
+  }) async {
     try {
       final created = await _api.createSession(
         title: title ?? '新会话',
@@ -641,10 +660,11 @@ class ChatController extends ChangeNotifier {
         workspaceId: _selectedWorkspaceId,
         workspacePath: effectiveWorkspacePath,
       );
+      _inNewChatDraft = false;
       _sessions = [created, ..._sessions];
       _activeSession = created;
       _usage = const SessionUsageInfo();
-      _pendingAttachments.clear();
+      if (clearAttachments) _pendingAttachments.clear();
       notifyListeners();
       return created;
     } catch (e) {
@@ -823,6 +843,7 @@ class ChatController extends ChangeNotifier {
         title: text.isNotEmpty
             ? (text.length > 24 ? '${text.substring(0, 24)}…' : text)
             : _pendingAttachments.first.name,
+        clearAttachments: false,
       );
       if (session == null) return;
     }

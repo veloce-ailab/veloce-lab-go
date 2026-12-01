@@ -165,7 +165,7 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
           id: 'new_chat',
           title: '新建对话',
           icon: Icons.edit_square,
-          onRun: () => chat.createNewSession(),
+          onRun: () => chat.startNewChatDraft(),
         ),
         PaletteAction(
           id: 'explorer',
@@ -914,7 +914,7 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
                           tooltip: '新建对话',
                           icon: Icons.edit_square,
                           onTap: inst.httpHealthy
-                              ? () => chat.createNewSession()
+                              ? () => chat.startNewChatDraft()
                               : null,
                         ),
                       ],
