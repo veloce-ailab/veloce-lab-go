@@ -343,7 +343,7 @@ class _SettingsChannelsTabState extends State<SettingsChannelsTab> {
                                     ),
                                     child: Text(
                                       ch.type,
-                                      style: const TextStyle(
+                                      style: TextStyle(
                                         fontSize: 11.5,
                                         color: AppTheme.primarySeed,
                                       ),

@@ -4,6 +4,18 @@
 
 与普通的远程套壳不同，Veloce Lab Go 在 Android 本机内置 **PRoot Linux (Ubuntu 24.04) 工作环境**，将完整的 Veloce Lab 服务端（Node.js 24 LTS + Yarn 4 + YumeriJS + Git/Python/构建工具）直接运行在手机本地的 PRoot 容器内，并通过内置 WebView 呈现完整的 Web 工作台，同时提供独立的「实例主页」随时监控和管理运行状态。
 
+## 致谢
+
+感谢 **DSH GO** 项目提供的 UI 设计参考，本项目的聊天主页、侧边栏、终端等界面风格深受其启发。
+
+## 主题色
+
+在「设置 → 外观 → 主题色」中可自定义应用主题色，默认为绿色，支持一键恢复默认。
+
+## 许可证
+
+本项目基于 [GNU General Public License v3.0](LICENSE)（GPLv3）开源。
+
 ## 核心架构
 
 1. **Android 原生 PRoot 运行时 (`android/app/src/main/kotlin/com/velocelab/go/`)**

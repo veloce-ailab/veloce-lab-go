@@ -189,7 +189,7 @@ class _SetupScreenState extends State<SetupScreen> {
                       width: 52,
                       height: 52,
                       decoration: BoxDecoration(
-                        gradient: const LinearGradient(
+                        gradient: LinearGradient(
                           colors: [AppTheme.primarySeed, AppTheme.accentViolet],
                         ),
                         borderRadius: BorderRadius.circular(14),

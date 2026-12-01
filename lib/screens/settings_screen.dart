@@ -40,6 +40,16 @@ class SettingsScreen extends StatelessWidget {
           body: ListView(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
             children: [
+              const _SectionHeader(title: '外观'),
+              Card(
+                child: _CategoryTile(
+                  icon: Icons.palette_outlined,
+                  iconColor: AppTheme.primarySeed,
+                  title: '主题色',
+                  subtitle: '自定义应用主题色（默认绿色）',
+                  onTap: () => _push(context, const _ThemeColorPage()),
+                ),
+              ),
               const _SectionHeader(title: '模型与对话'),
               Card(
                 child: Column(
@@ -146,6 +156,72 @@ class SettingsScreen extends StatelessWidget {
                   subtitle: '查看实时运行日志并在 PRoot Ubuntu 内执行命令',
                   onTap: onOpenTerminal,
                 ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _ThemeColorPage extends StatelessWidget {
+  const _ThemeColorPage();
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<Color>(
+      valueListenable: AppTheme.primaryNotifier,
+      builder: (context, current, _) {
+        return Scaffold(
+          appBar: AppBar(title: const Text('主题色')),
+          body: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              Wrap(
+                spacing: 14,
+                runSpacing: 14,
+                children: [
+                  for (final p in AppTheme.presetColors)
+                    TapScale(
+                      borderRadius: BorderRadius.circular(16),
+                      onTap: () => AppTheme.setPrimary(p.$2),
+                      child: Container(
+                        width: 76,
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        decoration: BoxDecoration(
+                          color: AppTheme.pillSurface,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: current.toARGB32() == p.$2.toARGB32()
+                                ? p.$2
+                                : Colors.white.withValues(alpha: 0.08),
+                            width: 1.6,
+                          ),
+                        ),
+                        child: Column(
+                          children: [
+                            CircleAvatar(
+                              radius: 15,
+                              backgroundColor: p.$2,
+                              child: current.toARGB32() == p.$2.toARGB32()
+                                  ? const Icon(Icons.check_rounded,
+                                      size: 17, color: Colors.white)
+                                  : null,
+                            ),
+                            const SizedBox(height: 6),
+                            Text(p.$1, style: const TextStyle(fontSize: 12)),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 18),
+              OutlinedButton.icon(
+                onPressed: () => AppTheme.setPrimary(AppTheme.defaultPrimary),
+                icon: const Icon(Icons.restart_alt_rounded, size: 18),
+                label: const Text('恢复默认（绿色）'),
               ),
             ],
           ),

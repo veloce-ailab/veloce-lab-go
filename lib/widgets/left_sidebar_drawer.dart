@@ -144,7 +144,7 @@ class _LeftWorkspaceDrawerState extends State<LeftWorkspaceDrawer> {
                 ),
                 title: Text(item.$3),
                 trailing: current == item.$1
-                    ? const Icon(Icons.check_rounded,
+                    ? Icon(Icons.check_rounded,
                         color: AppTheme.primarySeed)
                     : null,
                 onTap: () {
@@ -195,7 +195,7 @@ class _LeftWorkspaceDrawerState extends State<LeftWorkspaceDrawer> {
               title: const Text('全部对话'),
               subtitle: const Text('显示所有工作区的会话'),
               trailing: chat.selectedWorkspaceId.isEmpty
-                  ? const Icon(Icons.check_rounded, color: AppTheme.primarySeed)
+                  ? Icon(Icons.check_rounded, color: AppTheme.primarySeed)
                   : null,
               onTap: () {
                 chat.selectWorkspace('');
@@ -215,7 +215,7 @@ class _LeftWorkspaceDrawerState extends State<LeftWorkspaceDrawer> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     if (chat.selectedWorkspaceId == ws.id)
-                      const Icon(Icons.check_rounded,
+                      Icon(Icons.check_rounded,
                           color: AppTheme.primarySeed),
                     if (ws.path != ChatController.defaultWorkspacePath &&
                         ws.id.isNotEmpty)
@@ -262,7 +262,7 @@ class _LeftWorkspaceDrawerState extends State<LeftWorkspaceDrawer> {
               ),
             ),
             ListTile(
-              leading: const Icon(Icons.language_rounded,
+              leading: Icon(Icons.language_rounded,
                   color: AppTheme.primarySeed),
               title: const Text('Web 端完整工作台'),
               subtitle: const Text('访问所有外部挂载的 Web 插件与完整管理面板'),
@@ -380,9 +380,7 @@ class _LeftWorkspaceDrawerState extends State<LeftWorkspaceDrawer> {
                         width: 28,
                         height: 28,
                         decoration: BoxDecoration(
-                          gradient: const LinearGradient(
-                            colors: [
-                              Color(0xFF93A5FF),
+                          gradient: LinearGradient(colors: [Color(0xFF93A5FF),
                               AppTheme.primarySeed,
                             ],
                           ),

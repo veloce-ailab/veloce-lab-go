@@ -1,7 +1,36 @@
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class AppTheme {
-  static const Color primarySeed = Color(0xFF6C7BFF);
+  static const Color defaultPrimary = Color(0xFF34C77B);
+
+  static const List<(String, Color)> presetColors = [
+    ('绿色', Color(0xFF34C77B)),
+    ('靛蓝', Color(0xFF6C7BFF)),
+    ('天蓝', Color(0xFF38BDF8)),
+    ('紫色', Color(0xFFA78BFA)),
+    ('粉色', Color(0xFFF472B6)),
+    ('橙色', Color(0xFFFB923C)),
+    ('红色', Color(0xFFF87171)),
+    ('青色', Color(0xFF2DD4BF)),
+  ];
+
+  static final ValueNotifier<Color> primaryNotifier =
+      ValueNotifier<Color>(defaultPrimary);
+
+  static Color get primarySeed => primaryNotifier.value;
+
+  static Future<void> loadPrimary() async {
+    final prefs = await SharedPreferences.getInstance();
+    final v = prefs.getInt('themePrimaryColor');
+    if (v != null) primaryNotifier.value = Color(v);
+  }
+
+  static Future<void> setPrimary(Color c) async {
+    primaryNotifier.value = c;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt('themePrimaryColor', c.toARGB32());
+  }
   static const Color accentViolet = Color(0xFF8B7CFF);
   static const Color successGreen = Color(0xFF34D399);
   static const Color warningAmber = Color(0xFFFBBF24);

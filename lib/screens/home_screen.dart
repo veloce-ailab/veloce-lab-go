@@ -39,7 +39,7 @@ class HomeScreen extends StatelessWidget {
                   width: 32,
                   height: 32,
                   decoration: BoxDecoration(
-                    gradient: const LinearGradient(
+                    gradient: LinearGradient(
                       colors: [AppTheme.primarySeed, AppTheme.accentViolet],
                     ),
                     borderRadius: BorderRadius.circular(8),

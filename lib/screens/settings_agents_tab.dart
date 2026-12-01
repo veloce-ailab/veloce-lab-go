@@ -267,7 +267,7 @@ class _SettingsAgentsTabState extends State<SettingsAgentsTab> {
                         leading: CircleAvatar(
                           backgroundColor:
                               AppTheme.primarySeed.withValues(alpha: 0.2),
-                          child: const Icon(
+                          child: Icon(
                             Icons.auto_awesome_rounded,
                             color: AppTheme.primarySeed,
                             size: 20,

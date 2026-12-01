@@ -6,8 +6,9 @@ import 'services/instance_controller.dart';
 import 'services/session_terminal_controller.dart';
 import 'theme/app_theme.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await AppTheme.loadPrimary();
   runApp(const VeloceLabGoApp());
 }
 
@@ -42,7 +43,15 @@ class _VeloceLabGoAppState extends State<VeloceLabGoApp> {
 
   @override
   Widget build(BuildContext context) {
+    return ValueListenableBuilder<Color>(
+      valueListenable: AppTheme.primaryNotifier,
+      builder: (context, color, _) => _buildApp(color),
+    );
+  }
+
+  Widget _buildApp(Color color) {
     return MaterialApp(
+      key: ValueKey(color.toARGB32()),
       title: 'Veloce Lab Go',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme(),
