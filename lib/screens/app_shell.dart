@@ -4,6 +4,7 @@ import '../models/instance_state.dart';
 import '../services/chat_controller.dart';
 import '../services/instance_controller.dart';
 import '../services/session_terminal_controller.dart';
+import '../services/settings_controller.dart';
 import 'chat_home_screen.dart';
 import 'home_screen.dart';
 import 'session_terminal_screen.dart';
@@ -16,12 +17,14 @@ class AppShell extends StatefulWidget {
   final InstanceController controller;
   final ChatController chatController;
   final SessionTerminalController sessionTerminalController;
+  final SettingsController settingsController;
 
   const AppShell({
     super.key,
     required this.controller,
     required this.chatController,
     required this.sessionTerminalController,
+    required this.settingsController,
   });
 
   @override
@@ -36,14 +39,41 @@ class _AppShellState extends State<AppShell> {
   bool _forceShowSetup = false;
   bool _dismissedInitialSetup = false;
 
+  bool _settingsSynced = false;
+
   @override
   void initState() {
     super.initState();
     widget.controller.onWorkspaceReady = () {
       if (mounted) {
         widget.chatController.syncAll();
+        _syncSettings();
       }
     };
+    widget.controller.addListener(_onInstanceChanged);
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_onInstanceChanged);
+    super.dispose();
+  }
+
+  void _onInstanceChanged() {
+    if (widget.controller.httpHealthy && !_settingsSynced) {
+      _syncSettings();
+    }
+    if (!widget.controller.httpHealthy) {
+      _settingsSynced = false;
+    }
+  }
+
+  /// Settings pages read the same session the chat uses, so their state is
+  /// refreshed once the backend answers instead of on every page open.
+  void _syncSettings() {
+    if (_settingsSynced || !widget.controller.httpHealthy) return;
+    _settingsSynced = true;
+    widget.settingsController.refreshAll();
   }
 
   void _openWebUi() {
@@ -68,6 +98,7 @@ class _AppShellState extends State<AppShell> {
         builder: (ctx) => SettingsScreen(
           controller: widget.controller,
           chatController: widget.chatController,
+          settingsController: widget.settingsController,
           onOpenTerminal: () {
             Navigator.of(ctx).pop();
             _openTerminalPage();

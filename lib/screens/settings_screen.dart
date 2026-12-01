@@ -4,14 +4,23 @@ import 'package:flutter/material.dart';
 
 import '../services/chat_controller.dart';
 import '../services/instance_controller.dart';
+import '../services/settings_controller.dart';
 import '../theme/app_theme.dart';
 import '../widgets/tap_scale.dart';
+import 'settings_about_tab.dart';
+import 'settings_account_tab.dart';
 import 'settings_agents_tab.dart';
+import 'settings_assistant_prefs_tab.dart';
 import 'settings_channels_tab.dart';
+import 'settings_messages_tab.dart';
+import 'settings_plugins_tab.dart';
+import 'settings_tools_tab.dart';
+import 'settings_usage_tab.dart';
 
 class SettingsScreen extends StatelessWidget {
   final InstanceController controller;
   final ChatController chatController;
+  final SettingsController settingsController;
   final VoidCallback onEnvironmentReset;
   final VoidCallback onOpenTerminal;
 
@@ -19,6 +28,7 @@ class SettingsScreen extends StatelessWidget {
     super.key,
     required this.controller,
     required this.chatController,
+    required this.settingsController,
     required this.onEnvironmentReset,
     required this.onOpenTerminal,
   });
@@ -27,29 +37,108 @@ class SettingsScreen extends StatelessWidget {
     Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
   }
 
+  /// Pushes one of the contributed settings panels inside a plain app bar, the
+  /// way the web console renders every contribution inside its settings frame.
+  void _pushPanel(
+    BuildContext context, {
+    required String title,
+    required Widget body,
+    List<Widget> actions = const [],
+  }) {
+    _push(
+      context,
+      Scaffold(
+        appBar: AppBar(title: Text(title), actions: actions),
+        body: body,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([controller, chatController]),
+      listenable: Listenable.merge([controller, chatController, settingsController]),
       builder: (context, _) {
         final cfg = controller.config;
         final snap = controller.snapshot;
+        final profile = settingsController.profile;
+        final unread = settingsController.unreadMessageCount;
+        final online = controller.httpHealthy;
 
         return Scaffold(
           appBar: AppBar(title: const Text('设置')),
           body: ListView(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
             children: [
-              const _SectionHeader(title: '外观'),
+              const _SectionHeader(title: '账户'),
               Card(
-                child: _CategoryTile(
-                  icon: Icons.palette_outlined,
-                  iconColor: AppTheme.primarySeed,
-                  title: '主题色',
-                  subtitle: '自定义应用主题色（默认绿色）',
-                  onTap: () => _push(context, const _ThemeColorPage()),
+                child: Column(
+                  children: [
+                    _CategoryTile(
+                      icon: Icons.account_circle_outlined,
+                      iconColor: const Color(0xFF60A5FA),
+                      title: '账户资料',
+                      subtitle: profile != null
+                          ? '${profile.displayName} · ${profile.isAdmin ? "管理员" : "普通用户"}'
+                          : (chatController.authRequired
+                              ? '当前实例已开启认证，点击登录'
+                              : '查看与修改用户名、邮箱与手机号'),
+                      onTap: () => _push(
+                        context,
+                        SettingsAccountTab(
+                          settingsController: settingsController,
+                          chatController: chatController,
+                          instanceController: controller,
+                        ),
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    _CategoryTile(
+                      icon: Icons.lock_outline_rounded,
+                      iconColor: AppTheme.warningAmber,
+                      title: '安全',
+                      subtitle: '修改账号密码与会话安全',
+                      onTap: () => _push(
+                        context,
+                        SettingsSecurityPage(
+                          settingsController: settingsController,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
+
+              const _SectionHeader(title: '外观与通知'),
+              Card(
+                child: Column(
+                  children: [
+                    _CategoryTile(
+                      icon: Icons.palette_outlined,
+                      iconColor: AppTheme.primarySeed,
+                      title: '主题色',
+                      subtitle: '自定义应用主题色（默认绿色）',
+                      onTap: () => _push(context, const _ThemeColorPage()),
+                    ),
+                    const Divider(height: 1),
+                    _CategoryTile(
+                      icon: Icons.notifications_none_rounded,
+                      iconColor: AppTheme.accentViolet,
+                      title: '通知与消息',
+                      subtitle: unread > 0
+                          ? '有 $unread 条未读消息 · 管理通知类型开关'
+                          : '消息中心与通知类型开关',
+                      onTap: () => _push(
+                        context,
+                        SettingsMessagesTab(
+                          settingsController: settingsController,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
               const _SectionHeader(title: '模型与对话'),
               Card(
                 child: Column(
@@ -86,6 +175,20 @@ class SettingsScreen extends StatelessWidget {
                             chatController: chatController,
                             instanceController: controller,
                           ),
+                        ),
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    _CategoryTile(
+                      icon: Icons.psychology_alt_outlined,
+                      iconColor: const Color(0xFF38BDF8),
+                      title: '助手偏好',
+                      subtitle: '会话标题生成模型与审批助理',
+                      onTap: () => _push(
+                        context,
+                        SettingsAssistantPreferencePage(
+                          chatController: chatController,
+                          settingsController: settingsController,
                         ),
                       ),
                     ),
@@ -147,14 +250,83 @@ class SettingsScreen extends StatelessWidget {
                 ),
               ),
 
-              const _SectionHeader(title: '调试工具'),
+              const _SectionHeader(title: '管理与统计'),
               Card(
-                child: _CategoryTile(
-                  icon: Icons.terminal_rounded,
-                  iconColor: Colors.white70,
-                  title: 'PRoot 控制台与日志',
-                  subtitle: '查看实时运行日志并在 PRoot Ubuntu 内执行命令',
-                  onTap: onOpenTerminal,
+                child: Column(
+                  children: [
+                    _CategoryTile(
+                      icon: Icons.extension_outlined,
+                      iconColor: const Color(0xFFA78BFA),
+                      title: '插件管理',
+                      subtitle: online
+                          ? '启用、禁用、重载插件并编辑插件配置'
+                          : '需要服务端运行并登录管理员账号',
+                      onTap: () => _push(
+                        context,
+                        SettingsPluginsTab(
+                          settingsController: settingsController,
+                        ),
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    _CategoryTile(
+                      icon: Icons.handyman_outlined,
+                      iconColor: AppTheme.warningAmber,
+                      title: '已注册工具',
+                      subtitle: '查看插件按会话动态挂载的聊天工具',
+                      onTap: () => _pushPanel(
+                        context,
+                        title: '已注册工具',
+                        body: SettingsToolsTab(
+                          settingsController: settingsController,
+                        ),
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    _CategoryTile(
+                      icon: Icons.insights_outlined,
+                      iconColor: AppTheme.successGreen,
+                      title: '使用统计',
+                      subtitle: '按日期区间查看请求数与 Token 用量',
+                      onTap: () => _pushPanel(
+                        context,
+                        title: '统计信息',
+                        body: SettingsUsageTab(
+                          settingsController: settingsController,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              const _SectionHeader(title: '调试与关于'),
+              Card(
+                child: Column(
+                  children: [
+                    _CategoryTile(
+                      icon: Icons.terminal_rounded,
+                      iconColor: Colors.white70,
+                      title: 'PRoot 控制台与日志',
+                      subtitle: '查看实时运行日志并在 PRoot Ubuntu 内执行命令',
+                      onTap: onOpenTerminal,
+                    ),
+                    const Divider(height: 1),
+                    _CategoryTile(
+                      icon: Icons.info_outline_rounded,
+                      iconColor: const Color(0xFF60A5FA),
+                      title: '关于',
+                      subtitle: '应用版本、服务端构建信息与运行环境',
+                      onTap: () => _pushPanel(
+                        context,
+                        title: '关于',
+                        body: SettingsAboutTab(
+                          settingsController: settingsController,
+                          instanceController: controller,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -178,6 +350,17 @@ class _ThemeColorPage extends StatelessWidget {
           body: ListView(
             padding: const EdgeInsets.all(16),
             children: [
+              _ThemePreview(color: current),
+              const SizedBox(height: 18),
+              Text(
+                '预设颜色',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.white.withValues(alpha: 0.55),
+                ),
+              ),
+              const SizedBox(height: 10),
               Wrap(
                 spacing: 14,
                 runSpacing: 14,
@@ -222,6 +405,16 @@ class _ThemeColorPage extends StatelessWidget {
                 onPressed: () => AppTheme.setPrimary(AppTheme.defaultPrimary),
                 icon: const Icon(Icons.restart_alt_rounded, size: 18),
                 label: const Text('恢复默认（绿色）'),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                '主题色会立即应用到整个应用并保存在本机。WebView 工作台的配色由'
+                '服务端的「设置 → 主题设置」控制，与此处相互独立。',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  height: 1.55,
+                  color: Colors.white.withValues(alpha: 0.45),
+                ),
               ),
             ],
           ),
@@ -338,6 +531,21 @@ class _ConnectionSettingsPageState extends State<_ConnectionSettingsPage> {
       );
       return;
     }
+    // Switching to a remote instance is only useful if that instance answers,
+    // so the health check runs first and an unreachable address keeps the
+    // current mode instead of leaving the app pointing at nothing.
+    if (mode == 'remote') {
+      setState(() => _testingRemote = true);
+      final (ok, msg) = await widget.controller.testRemoteConnection(url);
+      if (!mounted) return;
+      setState(() => _testingRemote = false);
+      if (!ok) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('无法连接远程实例: $msg')),
+        );
+        return;
+      }
+    }
     await widget.controller.updateConfig(
       widget.controller.config.copyWith(
         connectionMode: mode,
@@ -395,9 +603,7 @@ class _ConnectionSettingsPageState extends State<_ConnectionSettingsPage> {
                             if (nextMode == 'local') {
                               _save(mode: 'local');
                             } else {
-                              widget.controller.updateConfig(
-                                cfg.copyWith(connectionMode: 'remote'),
-                              );
+                              _save(mode: 'remote');
                             }
                           },
                         ),
@@ -831,6 +1037,14 @@ class _ProotEnvSettingsPageState extends State<_ProotEnvSettingsPage> {
                       onChanged: (v) => widget.controller
                           .updateConfig(cfg.copyWith(useChinaMirror: v)),
                     ),
+                    const Divider(height: 1),
+                    SwitchListTile(
+                      title: const Text('就绪后自动进入工作台'),
+                      subtitle: const Text('服务端 HTTP 就绪后直接打开 WebView 工作台'),
+                      value: cfg.autoOpenWorkspace,
+                      onChanged: (v) => widget.controller
+                          .updateConfig(cfg.copyWith(autoOpenWorkspace: v)),
+                    ),
                   ],
                 ),
               ),
@@ -1009,6 +1223,92 @@ class _SectionHeader extends StatelessWidget {
           fontSize: 12.5,
           fontWeight: FontWeight.w600,
           color: Colors.white.withValues(alpha: 0.55),
+        ),
+      ),
+    );
+  }
+}
+
+/// Live preview of the selected accent colour, so the effect is visible
+/// before leaving the page.
+class _ThemePreview extends StatelessWidget {
+  final Color color;
+
+  const _ThemePreview({required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '预览',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: Colors.white.withValues(alpha: 0.55),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                CircleAvatar(
+                  radius: 21,
+                  backgroundColor: color,
+                  child: const Icon(Icons.bolt_rounded,
+                      color: Colors.white, size: 22),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Veloce Lab Go',
+                        style: TextStyle(
+                            fontSize: 15, fontWeight: FontWeight.w600),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        '主色 #${color.toARGB32().toRadixString(16).substring(2).toUpperCase()}',
+                        style: TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 11.5,
+                          color: Colors.white.withValues(alpha: 0.55),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                FilledButton.icon(
+                  onPressed: () {},
+                  style: FilledButton.styleFrom(
+                    backgroundColor: color,
+                    foregroundColor: Colors.black87,
+                  ),
+                  icon: const Icon(Icons.check_rounded, size: 16),
+                  label: const Text('主要按钮'),
+                ),
+                const SizedBox(width: 10),
+                OutlinedButton(
+                  onPressed: () {},
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: color,
+                    side: BorderSide(color: color.withValues(alpha: 0.6)),
+                  ),
+                  child: const Text('次要按钮'),
+                ),
+              ],
+            ),
+          ],
         ),
       ),
     );

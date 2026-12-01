@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 
 import '../models/chat_models.dart';
+import '../models/settings_models.dart';
 
 class VeloceAuthRequiredException implements Exception {
   final String message;
@@ -12,6 +13,18 @@ class VeloceAuthRequiredException implements Exception {
 
   @override
   String toString() => message;
+}
+
+/// Raised when a route exists in the web console but is not served by the
+/// running build. Yumeri falls back to the SPA document with HTTP 200 for
+/// unknown `/api/*` paths, so a JSON decode failure is really "not available".
+class VeloceEndpointUnavailableException implements Exception {
+  final String path;
+  VeloceEndpointUnavailableException([this.path = '']);
+
+  @override
+  String toString() =>
+      path.isEmpty ? '当前服务端版本不支持该功能' : '当前服务端版本不支持 $path';
 }
 
 class VeloceApiClient {
@@ -84,7 +97,7 @@ class VeloceApiClient {
 
   Uri _uri(String path) => Uri.parse('$baseUrl$path');
 
-  dynamic _decodeResponse(http.Response resp) {
+  dynamic _decodeResponse(http.Response resp, {String path = ''}) {
     _captureCookies(resp);
     if (resp.statusCode == 401) {
       throw VeloceAuthRequiredException();
@@ -103,8 +116,20 @@ class VeloceApiClient {
       throw Exception(detail);
     }
     if (text.trim().isEmpty) return null;
-    return jsonDecode(text);
+    final trimmed = text.trimLeft();
+    // An unknown route is answered with the SPA document instead of JSON.
+    if (trimmed.startsWith('<')) {
+      throw VeloceEndpointUnavailableException(path);
+    }
+    try {
+      return jsonDecode(text);
+    } on FormatException {
+      throw VeloceEndpointUnavailableException(path);
+    }
   }
+
+  Map<String, dynamic> _asMap(dynamic data) =>
+      data is Map ? Map<String, dynamic>.from(data) : <String, dynamic>{};
 
   Future<bool> login(String identifier, String password) async {
     final resp = await _client.post(
@@ -596,7 +621,7 @@ class VeloceApiClient {
       _uri('/api/channel-adapters'),
       headers: _headers(jsonBody: false),
     );
-    final data = _decodeResponse(resp);
+    final data = _decodeResponse(resp, path: '/api/channel-adapters');
     if (data is List) {
       return data
           .map((e) => e is Map ? (e['type'] ?? e['id'] ?? '').toString() : e.toString())
@@ -805,6 +830,10 @@ class VeloceApiClient {
     String defaultModel = '',
     int? userChannelId,
     bool stream = true,
+    List<String> skillIds = const [],
+    List<String> mcpServerIds = const [],
+    List<String> knowledgeBaseIds = const [],
+    List<AgentPresetMessage> presetMessages = const [],
   }) async {
     final resp = await _client.post(
       _uri('/api/user/advanced-chat/agents'),
@@ -816,9 +845,14 @@ class VeloceApiClient {
         if (userChannelId != null && userChannelId > 0)
           'user_channel_id': userChannelId,
         'stream': stream,
+        'skill_ids': skillIds,
+        'mcp_server_ids': mcpServerIds,
+        'knowledge_base_ids': knowledgeBaseIds,
+        'preset_messages':
+            presetMessages.map((m) => m.toJson()).toList(),
       }),
     );
-    final data = _decodeResponse(resp);
+    final data = _decodeResponse(resp, path: '/api/user/advanced-chat/agents');
     return AgentItem.fromJson(Map<String, dynamic>.from(data as Map));
   }
 
@@ -829,6 +863,10 @@ class VeloceApiClient {
     String defaultModel = '',
     int? userChannelId,
     bool stream = true,
+    List<String> skillIds = const [],
+    List<String> mcpServerIds = const [],
+    List<String> knowledgeBaseIds = const [],
+    List<AgentPresetMessage> presetMessages = const [],
   }) async {
     final resp = await _client.put(
       _uri('/api/user/advanced-chat/agents/$id'),
@@ -840,9 +878,17 @@ class VeloceApiClient {
         if (userChannelId != null && userChannelId > 0)
           'user_channel_id': userChannelId,
         'stream': stream,
+        'skill_ids': skillIds,
+        'mcp_server_ids': mcpServerIds,
+        'knowledge_base_ids': knowledgeBaseIds,
+        'preset_messages':
+            presetMessages.map((m) => m.toJson()).toList(),
       }),
     );
-    final data = _decodeResponse(resp);
+    final data = _decodeResponse(
+      resp,
+      path: '/api/user/advanced-chat/agents/$id',
+    );
     return AgentItem.fromJson(Map<String, dynamic>.from(data as Map));
   }
 
@@ -852,6 +898,287 @@ class VeloceApiClient {
       headers: _headers(jsonBody: false),
     );
     _decodeResponse(resp);
+  }
+
+  // ---- Account / session ----
+
+  Future<UserProfileItem> fetchCurrentUser() async {
+    final resp = await _client.get(
+      _uri('/api/user/me'),
+      headers: _headers(jsonBody: false),
+    );
+    return UserProfileItem.fromJson(
+      _asMap(_decodeResponse(resp, path: '/api/user/me')),
+    );
+  }
+
+  Future<UserProfileItem> updateCurrentUser({
+    String? username,
+    String? email,
+    String? phone,
+  }) async {
+    final resp = await _client.put(
+      _uri('/api/user/me'),
+      headers: _headers(),
+      body: jsonEncode({
+        if (username != null) 'username': username,
+        if (email != null) 'email': email,
+        if (phone != null) 'phone': phone,
+      }),
+    );
+    return UserProfileItem.fromJson(
+      _asMap(_decodeResponse(resp, path: '/api/user/me')),
+    );
+  }
+
+  Future<void> logout() async {
+    try {
+      await _client.post(_uri('/api/auth/logout'), headers: _headers());
+    } catch (_) {
+      // The local session is cleared regardless: a network failure must not
+      // keep the user signed in on this device.
+    }
+    setCookieHeader(null);
+  }
+
+  /// Changes the password through whichever method the account supports.
+  /// Password login/management routes are optional in a given build, so the
+  /// caller reports [VeloceEndpointUnavailableException] as "unsupported".
+  Future<void> changePassword({
+    required String currentPassword,
+    required String newPassword,
+    String emailCode = '',
+  }) async {
+    final resp = await _client.post(
+      _uri('/api/user/password/change'),
+      headers: _headers(),
+      body: jsonEncode({
+        'current_password': currentPassword,
+        'new_password': newPassword,
+        if (emailCode.isNotEmpty) 'email_code': emailCode,
+      }),
+    );
+    _decodeResponse(resp, path: '/api/user/password/change');
+  }
+
+  Future<String> sendPasswordEmailCode() async {
+    final resp = await _client.post(
+      _uri('/api/user/password/email-code'),
+      headers: _headers(),
+    );
+    final data = _decodeResponse(resp, path: '/api/user/password/email-code');
+    if (data is Map && data['message'] != null) return data['message'].toString();
+    return '验证码已发送';
+  }
+
+  // ---- Messages ----
+
+  Future<List<UserMessageItem>> fetchMessages() async {
+    final resp = await _client.get(
+      _uri('/api/user/messages'),
+      headers: _headers(jsonBody: false),
+    );
+    final data = _decodeResponse(resp, path: '/api/user/messages');
+    if (data is Map && data['messages'] is List) {
+      return (data['messages'] as List)
+          .whereType<Map>()
+          .map((e) => UserMessageItem.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    }
+    return const [];
+  }
+
+  Future<MessageTypeCatalog> fetchMessageTypes() async {
+    final resp = await _client.get(
+      _uri('/api/user/messages/types'),
+      headers: _headers(jsonBody: false),
+    );
+    return MessageTypeCatalog.fromJson(
+      _asMap(_decodeResponse(resp, path: '/api/user/messages/types')),
+    );
+  }
+
+  Future<void> setMessagePreference({
+    required String plugin,
+    String type = '',
+    required bool enabled,
+  }) async {
+    final resp = await _client.post(
+      _uri('/api/user/messages/preferences'),
+      headers: _headers(),
+      body: jsonEncode({'plugin': plugin, 'type': type, 'enabled': enabled}),
+    );
+    _decodeResponse(resp, path: '/api/user/messages/preferences');
+  }
+
+  Future<void> markMessageRead(int id) async {
+    final resp = await _client.post(
+      _uri('/api/user/messages/read'),
+      headers: _headers(),
+      body: jsonEncode({'id': id}),
+    );
+    _decodeResponse(resp, path: '/api/user/messages/read');
+  }
+
+  Future<void> deleteMessage(int id) async {
+    final resp = await _client.post(
+      _uri('/api/user/messages/delete'),
+      headers: _headers(),
+      body: jsonEncode({'id': id}),
+    );
+    _decodeResponse(resp, path: '/api/user/messages/delete');
+  }
+
+  Future<void> clearMessages() async {
+    final resp = await _client.post(
+      _uri('/api/user/messages/clear'),
+      headers: _headers(),
+      body: jsonEncode({}),
+    );
+    _decodeResponse(resp, path: '/api/user/messages/clear');
+  }
+
+  Future<void> sendTestMessage() async {
+    final resp = await _client.post(
+      _uri('/api/user/messages/test'),
+      headers: _headers(),
+      body: jsonEncode({'language': 'zh'}),
+    );
+    _decodeResponse(resp, path: '/api/user/messages/test');
+  }
+
+  // ---- Tools ----
+
+  Future<List<RegisteredToolItem>> fetchRegisteredTools() async {
+    final resp = await _client.get(
+      _uri('/api/tools'),
+      headers: _headers(jsonBody: false),
+    );
+    final data = _decodeResponse(resp, path: '/api/tools');
+    final raw = data is Map ? data['tools'] : null;
+    if (raw is List) {
+      return raw
+          .whereType<Map>()
+          .map((e) => RegisteredToolItem.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    }
+    return const [];
+  }
+
+  // ---- Plugin management ----
+
+  Future<List<ManagedPluginItem>> fetchManagedPlugins() async {
+    final resp = await _client.get(
+      _uri('/api/settings/plugins'),
+      headers: _headers(jsonBody: false),
+    );
+    final data = _decodeResponse(resp, path: '/api/settings/plugins');
+    final raw = data is Map ? data['plugins'] : null;
+    if (raw is List) {
+      return raw
+          .whereType<Map>()
+          .map((e) => ManagedPluginItem.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    }
+    return const [];
+  }
+
+  Future<PluginVersionsItem> fetchPluginVersions(String name) async {
+    final resp = await _client.get(
+      _uri('/api/settings/plugins/versions?name=${Uri.encodeComponent(name)}'),
+      headers: _headers(jsonBody: false),
+    );
+    return PluginVersionsItem.fromJson(_asMap(
+      _decodeResponse(resp, path: '/api/settings/plugins/versions'),
+    ));
+  }
+
+  Future<void> savePluginConfig(
+    String name,
+    Map<String, dynamic> config,
+  ) async {
+    final resp = await _client.post(
+      _uri('/api/settings/plugins/config'),
+      headers: _headers(),
+      body: jsonEncode({'name': name, 'config': config}),
+    );
+    _decodeResponse(resp, path: '/api/settings/plugins/config');
+  }
+
+  Future<void> installPlugin({
+    required String name,
+    String version = 'latest',
+  }) async {
+    final resp = await _client.post(
+      _uri('/api/settings/plugins/install'),
+      headers: _headers(),
+      body: jsonEncode({'name': name, 'version': version}),
+    );
+    _decodeResponse(resp, path: '/api/settings/plugins/install');
+  }
+
+  Future<void> pluginAction({
+    required String name,
+    required String action,
+    Map<String, dynamic>? config,
+  }) async {
+    final resp = await _client.post(
+      _uri('/api/settings/plugins/action'),
+      headers: _headers(),
+      body: jsonEncode({
+        'name': name,
+        'action': action,
+        if (config != null) 'config': config,
+      }),
+    );
+    _decodeResponse(resp, path: '/api/settings/plugins/action');
+  }
+
+  // ---- Usage statistics ----
+
+  Future<UsageStatisticsItem> fetchUsageStatistics({
+    required String from,
+    required String to,
+  }) async {
+    final resp = await _client.get(
+      _uri('/api/user/usage/statistics?from=$from&to=$to'),
+      headers: _headers(jsonBody: false),
+    );
+    return UsageStatisticsItem.fromJson(_asMap(
+      _decodeResponse(resp, path: '/api/user/usage/statistics'),
+    ));
+  }
+
+  // ---- Build information ----
+
+  Future<ServerInfoItem> fetchServerInfo() async {
+    final resp = await _client.get(
+      _uri('/api/public/settings'),
+      headers: _headers(jsonBody: false),
+    );
+    return ServerInfoItem.fromJson(
+      _asMap(_decodeResponse(resp, path: '/api/public/settings')),
+    );
+  }
+
+  /// Advanced-chat per-user assistant preferences (title model, approval agent).
+  Future<Map<String, dynamic>> fetchUserChatSettings() async {
+    final resp = await _client.get(
+      _uri('/api/user/advanced-chat/settings'),
+      headers: _headers(jsonBody: false),
+    );
+    return _asMap(
+      _decodeResponse(resp, path: '/api/user/advanced-chat/settings'),
+    );
+  }
+
+  Future<void> updateUserChatSettings(Map<String, dynamic> patch) async {
+    final resp = await _client.put(
+      _uri('/api/user/advanced-chat/settings'),
+      headers: _headers(),
+      body: jsonEncode(patch),
+    );
+    _decodeResponse(resp, path: '/api/user/advanced-chat/settings');
   }
 
   void dispose() {

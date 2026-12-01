@@ -60,11 +60,15 @@ class ChatController extends ChangeNotifier {
   Timer? _approvalPollTimer;
   Timer? _autoRefreshTimer;
 
-  ChatController({required this.instanceController}) {
-    _api = VeloceApiClient(
-      baseUrl: instanceController.serverUrl,
-      bearerToken: instanceController.config.remoteApiToken,
-    );
+  /// [apiOverride] exists for tests and previews: the settings surfaces are
+  /// driven through this client, so handing in a stub keeps them off the
+  /// network without changing how the app wires itself.
+  ChatController({required this.instanceController, VeloceApiClient? api})
+      : _api = api ??
+            VeloceApiClient(
+              baseUrl: instanceController.serverUrl,
+              bearerToken: instanceController.config.remoteApiToken,
+            ) {
     instanceController.addListener(_onInstanceChanged);
     _startAutoRefreshLoop();
   }
@@ -254,6 +258,29 @@ class ChatController extends ChangeNotifier {
       notifyListeners();
       return false;
     }
+  }
+
+  /// Drops the local session after a sign-out: the cookie is cached per server
+  /// URL, so it has to be removed here as well as on the server.
+  Future<void> onLoggedOut() async {
+    _api.setCookieHeader(null);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove('cookie_${_api.baseUrl}');
+    } catch (_) {}
+    _authRequired = true;
+    _activeSession = null;
+    _sessions = const [];
+    _workspaces = const [];
+    _catalog = const [];
+    _agents = const [];
+    _skills = const [];
+    _mcpServers = const [];
+    _knowledgeBases = const [];
+    _devices = const [];
+    _hasInitialSynced = false;
+    _errorMessage = null;
+    notifyListeners();
   }
 
   Future<void> syncAll() async {

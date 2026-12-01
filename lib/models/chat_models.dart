@@ -80,6 +80,10 @@ class AgentItem {
   final int? userChannelId;
   final bool stream;
   final bool isDefault;
+  final List<String> skillIds;
+  final List<String> mcpServerIds;
+  final List<String> knowledgeBaseIds;
+  final List<AgentPresetMessage> presetMessages;
 
   const AgentItem({
     required this.id,
@@ -89,6 +93,10 @@ class AgentItem {
     this.userChannelId,
     this.stream = true,
     this.isDefault = false,
+    this.skillIds = const [],
+    this.mcpServerIds = const [],
+    this.knowledgeBaseIds = const [],
+    this.presetMessages = const [],
   });
 
   factory AgentItem.fromJson(Map<String, dynamic> json) {
@@ -102,9 +110,84 @@ class AgentItem {
       userChannelId: (json['user_channel_id'] as num?)?.toInt(),
       stream: json['stream'] != false && json['stream'] != 0,
       isDefault: json['is_default'] == true || json['is_default'] == 1,
+      skillIds: _stringList(json['skill_ids']),
+      mcpServerIds: _stringList(json['mcp_server_ids']),
+      knowledgeBaseIds: _stringList(json['knowledge_base_ids']),
+      presetMessages: _jsonList(json['preset_messages'])
+          .whereType<Map>()
+          .map((e) =>
+              AgentPresetMessage.fromJson(Map<String, dynamic>.from(e)))
+          .where((m) => m.content.trim().isNotEmpty)
+          .toList(),
+    );
+  }
+
+  AgentItem copyWith({
+    String? name,
+    String? prompt,
+    String? defaultModel,
+    int? userChannelId,
+    bool? stream,
+    List<String>? skillIds,
+    List<String>? mcpServerIds,
+    List<String>? knowledgeBaseIds,
+    List<AgentPresetMessage>? presetMessages,
+  }) {
+    return AgentItem(
+      id: id,
+      name: name ?? this.name,
+      prompt: prompt ?? this.prompt,
+      defaultModel: defaultModel ?? this.defaultModel,
+      userChannelId: userChannelId ?? this.userChannelId,
+      stream: stream ?? this.stream,
+      isDefault: isDefault,
+      skillIds: skillIds ?? this.skillIds,
+      mcpServerIds: mcpServerIds ?? this.mcpServerIds,
+      knowledgeBaseIds: knowledgeBaseIds ?? this.knowledgeBaseIds,
+      presetMessages: presetMessages ?? this.presetMessages,
     );
   }
 }
+
+/// One of the messages an agent sends before the user's first turn. The server
+/// stores the same role/content pairs the web editor uses.
+class AgentPresetMessage {
+  final String role; // system | user | assistant
+  final String content;
+
+  const AgentPresetMessage({this.role = 'user', this.content = ''});
+
+  factory AgentPresetMessage.fromJson(Map<String, dynamic> json) {
+    final role = (json['role'] ?? 'user').toString();
+    return AgentPresetMessage(
+      role: const ['system', 'user', 'assistant'].contains(role)
+          ? role
+          : 'user',
+      content: (json['content'] ?? '').toString(),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {'role': role, 'content': content};
+}
+
+/// The server serialises list-typed agent fields either as JSON arrays or as
+/// JSON-encoded strings, depending on the build, so both shapes are accepted.
+List<dynamic> _jsonList(Object? raw) {
+  Object? value = raw;
+  if (value is String) {
+    final text = value.trim();
+    if (text.isEmpty) return const [];
+    try {
+      value = jsonDecode(text);
+    } catch (_) {
+      return const [];
+    }
+  }
+  return value is List ? value : const [];
+}
+
+List<String> _stringList(Object? raw) =>
+    _jsonList(raw).map((e) => e.toString()).where((e) => e.isNotEmpty).toList();
 
 class AdminChannelItem {
   final int id;

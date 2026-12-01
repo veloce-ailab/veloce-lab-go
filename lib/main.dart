@@ -4,6 +4,7 @@ import 'screens/app_shell.dart';
 import 'services/chat_controller.dart';
 import 'services/instance_controller.dart';
 import 'services/session_terminal_controller.dart';
+import 'services/settings_controller.dart';
 import 'theme/app_theme.dart';
 
 Future<void> main() async {
@@ -23,6 +24,7 @@ class _VeloceLabGoAppState extends State<VeloceLabGoApp> {
   late final InstanceController _controller;
   late final ChatController _chatController;
   late final SessionTerminalController _terminalController;
+  late final SettingsController _settingsController;
 
   @override
   void initState() {
@@ -30,11 +32,13 @@ class _VeloceLabGoAppState extends State<VeloceLabGoApp> {
     _controller = InstanceController();
     _chatController = ChatController(instanceController: _controller);
     _terminalController = SessionTerminalController();
+    _settingsController = SettingsController(chatController: _chatController);
     _controller.initialize();
   }
 
   @override
   void dispose() {
+    _settingsController.dispose();
     _terminalController.dispose();
     _chatController.dispose();
     _controller.dispose();
@@ -61,6 +65,7 @@ class _VeloceLabGoAppState extends State<VeloceLabGoApp> {
         controller: _controller,
         chatController: _chatController,
         sessionTerminalController: _terminalController,
+        settingsController: _settingsController,
       ),
     );
   }

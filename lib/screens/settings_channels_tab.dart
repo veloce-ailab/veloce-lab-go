@@ -4,6 +4,7 @@ import '../models/chat_models.dart';
 import '../services/chat_controller.dart';
 import '../services/instance_controller.dart';
 import '../theme/app_theme.dart';
+import '../widgets/settings_common.dart';
 
 class SettingsChannelsTab extends StatefulWidget {
   final ChatController chatController;
@@ -35,6 +36,19 @@ class _SettingsChannelsTabState extends State<SettingsChannelsTab> {
   ];
   bool _loading = false;
   String? _error;
+  String _search = '';
+  final Set<int> _testingChannelIds = {};
+
+  List<AdminChannelItem> get _visibleChannels {
+    final needle = _search.trim().toLowerCase();
+    if (needle.isEmpty) return _channels;
+    return _channels
+        .where((c) =>
+            c.name.toLowerCase().contains(needle) ||
+            c.type.toLowerCase().contains(needle) ||
+            c.baseUrl.toLowerCase().contains(needle))
+        .toList();
+  }
 
   @override
   void initState() {
@@ -242,6 +256,38 @@ class _SettingsChannelsTabState extends State<SettingsChannelsTab> {
     }
   }
 
+  Future<void> _confirmDelete(AdminChannelItem channel) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('删除渠道？'),
+        content: Text(
+          '「${channel.name}」及其绑定的模型会被移除，使用该渠道的会话需要重新选择模型。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppTheme.dangerRed),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await widget.chatController.api.deleteAdminChannel(channel.id);
+      await _load();
+      await widget.chatController.syncAll();
+      if (mounted) showSettingsSnack(context, '渠道已删除');
+    } catch (e) {
+      if (mounted) showSettingsSnack(context, '删除失败: $e');
+    }
+  }
+
   Future<void> _openChannelModelsSheet(AdminChannelItem channel) async {
     await showModalBottomSheet<void>(
       context: context,
@@ -279,42 +325,39 @@ class _SettingsChannelsTabState extends State<SettingsChannelsTab> {
             : ListView(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
                 children: [
-                  if (_error != null)
-                    Card(
-                      color: AppTheme.dangerRed.withValues(alpha: 0.14),
-                      child: Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: Text(
-                          _error!,
-                          style: const TextStyle(color: Colors.redAccent),
-                        ),
+                  if (_error != null) SettingsErrorCard(message: _error!),
+                  if (_channels.isNotEmpty) ...[
+                    TextField(
+                      onChanged: (v) => setState(() => _search = v),
+                      decoration: const InputDecoration(
+                        hintText: '搜索渠道名称、类型或地址',
+                        prefixIcon: Icon(Icons.search_rounded, size: 20),
                       ),
                     ),
-                  if (_channels.isEmpty && !_loading)
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(20),
-                        child: Column(
-                          children: [
-                            const Icon(Icons.hub_outlined,
-                                size: 38, color: Colors.white38),
-                            const SizedBox(height: 10),
-                            const Text('尚未配置任何上游渠道'),
-                            const SizedBox(height: 6),
-                            Text(
-                              '点击右下角「新建渠道」添加 OpenAI / Claude / Gemini / DeepSeek 等模型渠道。',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                color: Colors.white.withValues(alpha: 0.6),
-                              ),
-                            ),
-                          ],
-                        ),
+                    const SizedBox(height: 10),
+                    Text(
+                      '共 ${_channels.length} 个渠道 · 已启用 ${_channels.where((c) => c.enabled).length} 个',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: Colors.white.withValues(alpha: 0.5),
                       ),
+                    ),
+                    const SizedBox(height: 6),
+                  ],
+                  if (_channels.isEmpty && !_loading)
+                    const SettingsStateView(
+                      icon: Icons.hub_outlined,
+                      title: '尚未配置任何上游渠道',
+                      detail:
+                          '点击右下角「新建渠道」添加 OpenAI / Claude / Gemini / DeepSeek 等模型渠道。',
+                    )
+                  else if (_visibleChannels.isEmpty)
+                    const SettingsStateView(
+                      icon: Icons.search_off_rounded,
+                      title: '没有匹配的渠道',
                     )
                   else
-                    for (final ch in _channels)
+                    for (final ch in _visibleChannels)
                       Card(
                         margin: const EdgeInsets.only(bottom: 10),
                         child: Padding(
@@ -350,14 +393,23 @@ class _SettingsChannelsTabState extends State<SettingsChannelsTab> {
                                     ),
                                   ),
                                   const SizedBox(width: 6),
+                                  _HealthDot(status: ch.lastHealthStatus),
+                                  const SizedBox(width: 2),
                                   Switch(
                                     value: ch.enabled,
                                     onChanged: (v) async {
-                                      await widget.chatController.api
-                                          .updateAdminChannel(ch.id,
-                                              enabled: v);
-                                      await _load();
-                                      await widget.chatController.syncAll();
+                                      try {
+                                        await widget.chatController.api
+                                            .updateAdminChannel(ch.id,
+                                                enabled: v);
+                                        await _load();
+                                        await widget.chatController.syncAll();
+                                      } catch (e) {
+                                        if (context.mounted) {
+                                          showSettingsSnack(
+                                              context, '更新渠道失败: $e');
+                                        }
+                                      }
                                     },
                                   ),
                                 ],
@@ -398,36 +450,54 @@ class _SettingsChannelsTabState extends State<SettingsChannelsTab> {
                                     onPressed: () => _showChannelEditor(ch),
                                   ),
                                   ActionChip(
-                                    avatar: const Icon(
-                                        Icons.monitor_heart_outlined,
-                                        size: 16),
+                                    avatar: _testingChannelIds.contains(ch.id)
+                                        ? const SizedBox(
+                                            width: 14,
+                                            height: 14,
+                                            child: CircularProgressIndicator(
+                                                strokeWidth: 2),
+                                          )
+                                        : const Icon(
+                                            Icons.monitor_heart_outlined,
+                                            size: 16),
                                     label: const Text('测活',
                                         style: TextStyle(fontSize: 12)),
-                                    onPressed: () async {
-                                      try {
-                                        final res = await widget
-                                            .chatController.api
-                                            .testChannelHealth(ch.id);
-                                        if (context.mounted) {
-                                          ScaffoldMessenger.of(context)
-                                              .showSnackBar(
-                                            SnackBar(
-                                              content: Text(
-                                                '测活结果: ${res['status'] ?? res['ok'] ?? '完成'}',
-                                              ),
-                                            ),
-                                          );
-                                        }
-                                      } catch (e) {
-                                        if (context.mounted) {
-                                          ScaffoldMessenger.of(context)
-                                              .showSnackBar(
-                                            SnackBar(
-                                                content: Text('测活失败: $e')),
-                                          );
-                                        }
-                                      }
-                                    },
+                                    onPressed: _testingChannelIds.contains(ch.id)
+                                        ? null
+                                        : () async {
+                                            setState(() =>
+                                                _testingChannelIds.add(ch.id));
+                                            try {
+                                              final res = await widget
+                                                  .chatController.api
+                                                  .testChannelHealth(ch.id);
+                                              final status = res[
+                                                      'health_status'] ??
+                                                  (res['ok'] == true
+                                                      ? 'up'
+                                                      : 'down');
+                                              if (context.mounted) {
+                                                showSettingsSnack(
+                                                  context,
+                                                  status == 'up'
+                                                      ? '测活成功 · 上游可用'
+                                                      : '测活失败 · 状态: $status',
+                                                );
+                                              }
+                                              await _load();
+                                            } catch (e) {
+                                              if (context.mounted) {
+                                                showSettingsSnack(
+                                                    context, '测活失败: $e');
+                                              }
+                                              await _load();
+                                            } finally {
+                                              if (mounted) {
+                                                setState(() => _testingChannelIds
+                                                    .remove(ch.id));
+                                              }
+                                            }
+                                          },
                                   ),
                                   ActionChip(
                                     avatar: const Icon(
@@ -438,12 +508,7 @@ class _SettingsChannelsTabState extends State<SettingsChannelsTab> {
                                         style: TextStyle(
                                             fontSize: 12,
                                             color: AppTheme.dangerRed)),
-                                    onPressed: () async {
-                                      await widget.chatController.api
-                                          .deleteAdminChannel(ch.id);
-                                      await _load();
-                                      await widget.chatController.syncAll();
-                                    },
+                                    onPressed: () => _confirmDelete(ch),
                                   ),
                                 ],
                               ),
@@ -719,6 +784,61 @@ class _ChannelModelsSheetState extends State<_ChannelModelsSheet> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+
+/// Small colour-coded health indicator for a channel card.
+class _HealthDot extends StatelessWidget {
+  final String status;
+
+  const _HealthDot({required this.status});
+
+  Color get _color {
+    switch (status) {
+      case 'up':
+        return AppTheme.successGreen;
+      case 'down':
+        return AppTheme.dangerRed;
+      default:
+        return Colors.white38;
+    }
+  }
+
+  String get _label {
+    switch (status) {
+      case 'up':
+        return '可用';
+      case 'down':
+        return '不可用';
+      default:
+        return '未检测';
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: '上游状态: $_label',
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 7,
+            height: 7,
+            decoration: BoxDecoration(color: _color, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 4),
+          Text(
+            _label,
+            style: TextStyle(
+              fontSize: 10.5,
+              color: Colors.white.withValues(alpha: 0.6),
+            ),
+          ),
+        ],
       ),
     );
   }
