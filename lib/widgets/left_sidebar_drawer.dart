@@ -2,6 +2,15 @@ import 'package:flutter/material.dart';
 
 import '../models/chat_models.dart';
 import '../models/instance_state.dart';
+import '../screens/modules/community_screen.dart';
+import '../screens/modules/file_library_screen.dart';
+import '../screens/modules/image_studio_screen.dart';
+import '../screens/modules/knowledge_screen.dart';
+import '../screens/modules/mcp_screen.dart';
+import '../screens/modules/memory_screen.dart';
+import '../screens/modules/scheduler_delivery_screen.dart';
+import '../screens/modules/skills_screen.dart';
+import '../screens/workspace_tools/quota_monitor_screen.dart';
 import '../services/chat_controller.dart';
 import '../services/instance_controller.dart';
 import '../theme/app_theme.dart';
@@ -243,22 +252,110 @@ class _LeftWorkspaceDrawerState extends State<LeftWorkspaceDrawer> {
   }
 
   Future<void> _showQuickAppsSheet() async {
+    void openPage(BuildContext ctx, Widget page) {
+      Navigator.of(ctx).pop();
+      Navigator.of(context).pop();
+      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
+    }
+
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: const Color(0xFF1A1F2E),
+      isScrollControlled: true,
       useSafeArea: true,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+      builder: (ctx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.72,
+        maxChildSize: 0.92,
+        builder: (_, scroll) => ListView(
+          controller: scroll,
+          padding: const EdgeInsets.only(bottom: 16),
           children: [
             const Padding(
               padding: EdgeInsets.fromLTRB(16, 14, 16, 6),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  '更多工具与入口',
-                  style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.bold),
-                ),
+              child: Text(
+                '工作台模块',
+                style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.bold),
+              ),
+            ),
+            ListTile(
+              leading: Icon(Icons.menu_book_outlined, color: AppTheme.primarySeed),
+              title: const Text('知识库'),
+              subtitle: const Text('知识库与文档管理、向量化检索'),
+              onTap: () => openPage(
+                  ctx, KnowledgeScreen(chatController: widget.chatController)),
+            ),
+            ListTile(
+              leading: const Icon(Icons.auto_fix_high_rounded,
+                  color: AppTheme.accentViolet),
+              title: const Text('技能管理'),
+              subtitle: const Text('编辑 SKILL.md 与安装技能包'),
+              onTap: () => openPage(
+                  ctx, SkillsScreen(chatController: widget.chatController)),
+            ),
+            ListTile(
+              leading: const Icon(Icons.cable_rounded, color: Color(0xFF38BDF8)),
+              title: const Text('MCP 服务器'),
+              subtitle: const Text('配置用户级 MCP 服务连接'),
+              onTap: () => openPage(
+                  ctx, McpServersScreen(chatController: widget.chatController)),
+            ),
+            ListTile(
+              leading: const Icon(Icons.psychology_outlined,
+                  color: Color(0xFFF472B6)),
+              title: const Text('长期记忆'),
+              subtitle: const Text('查看与编辑全局/助理记忆'),
+              onTap: () => openPage(
+                  ctx, MemoryScreen(chatController: widget.chatController)),
+            ),
+            ListTile(
+              leading: const Icon(Icons.folder_copy_outlined,
+                  color: AppTheme.warningAmber),
+              title: const Text('文件库'),
+              subtitle: const Text('上传、预览、编辑与管理个人文件'),
+              onTap: () => openPage(
+                  ctx, FileLibraryScreen(chatController: widget.chatController)),
+            ),
+            ListTile(
+              leading: const Icon(Icons.image_outlined, color: Color(0xFFFB923C)),
+              title: const Text('图片生成工作室'),
+              subtitle: const Text('文生图、参考图生成与作品画廊'),
+              onTap: () => openPage(
+                  ctx, ImageStudioScreen(chatController: widget.chatController)),
+            ),
+            ListTile(
+              leading: const Icon(Icons.schedule_send_outlined,
+                  color: AppTheme.successGreen),
+              title: const Text('定时任务 & 结果投递'),
+              subtitle: const Text('配置定时 AI 任务与 Webhook/Email 投递'),
+              onTap: () => openPage(
+                ctx,
+                SchedulerAndDeliveryScreen(chatController: widget.chatController),
+              ),
+            ),
+            ListTile(
+              leading: const Icon(Icons.explore_outlined, color: Color(0xFF60A5FA)),
+              title: const Text('社区'),
+              subtitle: const Text('浏览并导入社区角色、知识库与技能'),
+              onTap: () => openPage(
+                  ctx, CommunityScreen(chatController: widget.chatController)),
+            ),
+            ListTile(
+              leading: const Icon(Icons.account_balance_wallet_outlined,
+                  color: AppTheme.successGreen),
+              title: const Text('上游配额监控'),
+              subtitle: const Text('查看各上游模型渠道余额与配额'),
+              onTap: () => openPage(
+                ctx,
+                QuotaMonitorScreen(chatController: widget.chatController),
+              ),
+            ),
+            const Divider(height: 16),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 4, 16, 4),
+              child: Text(
+                '系统与调试入口',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
               ),
             ),
             ListTile(
@@ -294,7 +391,6 @@ class _LeftWorkspaceDrawerState extends State<LeftWorkspaceDrawer> {
                 widget.onOpenInstanceMonitor();
               },
             ),
-            const SizedBox(height: 8),
           ],
         ),
       ),
@@ -340,8 +436,7 @@ class _LeftWorkspaceDrawerState extends State<LeftWorkspaceDrawer> {
                     (chat.activeSession?.id == s.id && chat.isStreaming);
               }
               if (_statusFilter == 'pending') {
-                return chat.activeSession?.id == s.id &&
-                    chat.pendingApprovals.isNotEmpty;
+                return chat.hasPendingApprovalFor(s);
               }
               return true;
             }).toList();
@@ -598,27 +693,48 @@ class _LeftWorkspaceDrawerState extends State<LeftWorkspaceDrawer> {
                   ),
                 ),
 
-                // Status Filter Pills (matching reference screenshot: 全部 / 运行中 / 待确认)
-                Padding(
+                // Status Filter Pills (全部 / 运行中 / 待确认 / 已归档)
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
                   padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
                   child: Row(
                     children: [
                       _FilterPill(
                         label: '全部',
-                        selected: _statusFilter == 'all',
-                        onTap: () => setState(() => _statusFilter = 'all'),
+                        selected: !chat.showArchived && _statusFilter == 'all',
+                        onTap: () {
+                          chat.setShowArchived(false);
+                          setState(() => _statusFilter = 'all');
+                        },
                       ),
                       const SizedBox(width: 8),
                       _FilterPill(
                         label: '运行中',
-                        selected: _statusFilter == 'running',
-                        onTap: () => setState(() => _statusFilter = 'running'),
+                        selected:
+                            !chat.showArchived && _statusFilter == 'running',
+                        onTap: () {
+                          chat.setShowArchived(false);
+                          setState(() => _statusFilter = 'running');
+                        },
                       ),
                       const SizedBox(width: 8),
                       _FilterPill(
                         label: '待确认',
-                        selected: _statusFilter == 'pending',
-                        onTap: () => setState(() => _statusFilter = 'pending'),
+                        selected:
+                            !chat.showArchived && _statusFilter == 'pending',
+                        onTap: () {
+                          chat.setShowArchived(false);
+                          setState(() => _statusFilter = 'pending');
+                        },
+                      ),
+                      const SizedBox(width: 8),
+                      _FilterPill(
+                        label: '已归档',
+                        selected: chat.showArchived,
+                        onTap: () {
+                          chat.setShowArchived(true);
+                          setState(() => _statusFilter = 'all');
+                        },
                       ),
                     ],
                   ),
@@ -664,6 +780,7 @@ class _LeftWorkspaceDrawerState extends State<LeftWorkspaceDrawer> {
                                   running: s.hasRunningBackendRun ||
                                       (chat.activeSession?.id == s.id &&
                                           chat.isStreaming),
+                                  pinned: chat.isPinned(s.id),
                                   onTap: () {
                                     Navigator.of(context).pop();
                                     chat.selectSession(s.id);
@@ -671,6 +788,9 @@ class _LeftWorkspaceDrawerState extends State<LeftWorkspaceDrawer> {
                                   onRename: () => _showRenameDialog(s),
                                   onRegenerateTitle: () =>
                                       chat.regenerateSessionTitle(s.id),
+                                  onTogglePin: () => chat.togglePinSession(s.id),
+                                  onToggleArchive: () =>
+                                      chat.archiveSession(s.id, !s.archived),
                                   onDelete: () => chat.deleteSession(s.id),
                                 ),
                             ],
@@ -897,18 +1017,24 @@ class _SessionRow extends StatelessWidget {
   final ChatSessionItem session;
   final bool selected;
   final bool running;
+  final bool pinned;
   final VoidCallback onTap;
   final VoidCallback onRename;
   final VoidCallback onRegenerateTitle;
+  final VoidCallback onTogglePin;
+  final VoidCallback onToggleArchive;
   final VoidCallback onDelete;
 
   const _SessionRow({
     required this.session,
     required this.selected,
     required this.running,
+    required this.pinned,
     required this.onTap,
     required this.onRename,
     required this.onRegenerateTitle,
+    required this.onTogglePin,
+    required this.onToggleArchive,
     required this.onDelete,
   });
 
@@ -933,6 +1059,11 @@ class _SessionRow extends StatelessWidget {
           padding: const EdgeInsets.only(left: 12, right: 2, top: 4, bottom: 4),
           child: Row(
             children: [
+              if (pinned) ...[
+                Icon(Icons.push_pin_rounded,
+                    size: 13, color: AppTheme.primarySeed),
+                const SizedBox(width: 6),
+              ],
               if (running) ...[
                 const SizedBox(
                   width: 10,
@@ -967,14 +1098,27 @@ class _SessionRow extends StatelessWidget {
                       onRename();
                     } else if (action == 'regen') {
                       onRegenerateTitle();
+                    } else if (action == 'pin') {
+                      onTogglePin();
+                    } else if (action == 'archive') {
+                      onToggleArchive();
                     } else if (action == 'delete') {
                       onDelete();
                     }
                   },
-                  itemBuilder: (_) => const [
-                    PopupMenuItem(value: 'rename', child: Text('重命名')),
-                    PopupMenuItem(value: 'regen', child: Text('AI 重生成标题')),
+                  itemBuilder: (_) => [
                     PopupMenuItem(
+                      value: 'pin',
+                      child: Text(pinned ? '取消置顶' : '置顶对话'),
+                    ),
+                    const PopupMenuItem(value: 'rename', child: Text('重命名')),
+                    const PopupMenuItem(
+                        value: 'regen', child: Text('AI 重生成标题')),
+                    PopupMenuItem(
+                      value: 'archive',
+                      child: Text(session.archived ? '取消归档' : '归档对话'),
+                    ),
+                    const PopupMenuItem(
                       value: 'delete',
                       child: Text(
                         '删除对话',

@@ -244,18 +244,19 @@ class VeloceApiClient {
     return const [];
   }
 
-  Future<List<ChatSessionItem>> fetchSessions() async {
+  Future<List<ChatSessionItem>> fetchSessions({
+    bool includeArchived = false,
+  }) async {
     final resp = await _client.get(
       _uri('/api/user/advanced-chat/sessions'),
       headers: _headers(jsonBody: false),
     );
     final data = _decodeResponse(resp);
     if (data is List) {
-      return data
+      final list = data
           .whereType<Map>()
-          .map((e) => ChatSessionItem.fromJson(Map<String, dynamic>.from(e)))
-          .where((s) => !s.archived)
-          .toList();
+          .map((e) => ChatSessionItem.fromJson(Map<String, dynamic>.from(e)));
+      return (includeArchived ? list : list.where((s) => !s.archived)).toList();
     }
     return const [];
   }
@@ -1179,6 +1180,147 @@ class VeloceApiClient {
       body: jsonEncode(patch),
     );
     _decodeResponse(resp, path: '/api/user/advanced-chat/settings');
+  }
+
+  /// Public auth headers for image loading (`Image.network`) and extensions.
+  Map<String, String> authHeaders({bool jsonBody = false}) =>
+      _headers(jsonBody: jsonBody);
+
+  String fileDownloadUrl(String fileId) =>
+      '$baseUrl/api/user/advanced-chat/files/${Uri.encodeComponent(fileId)}/download';
+
+  Future<dynamic> getJson(String path) async {
+    final resp = await _client.get(
+      _uri(path),
+      headers: _headers(jsonBody: false),
+    );
+    return _decodeResponse(resp, path: path);
+  }
+
+  Future<dynamic> postJson(String path, [Object? body]) async {
+    final resp = await _client.post(
+      _uri(path),
+      headers: _headers(jsonBody: body != null),
+      body: body != null ? jsonEncode(body) : null,
+    );
+    return _decodeResponse(resp, path: path);
+  }
+
+  Future<dynamic> putJson(String path, [Object? body]) async {
+    final resp = await _client.put(
+      _uri(path),
+      headers: _headers(jsonBody: body != null),
+      body: body != null ? jsonEncode(body) : null,
+    );
+    return _decodeResponse(resp, path: path);
+  }
+
+  Future<dynamic> patchJson(String path, [Object? body]) async {
+    final resp = await _client.patch(
+      _uri(path),
+      headers: _headers(jsonBody: body != null),
+      body: body != null ? jsonEncode(body) : null,
+    );
+    return _decodeResponse(resp, path: path);
+  }
+
+  Future<dynamic> deleteJson(String path, [Object? body]) async {
+    if (body == null) {
+      final resp = await _client.delete(
+        _uri(path),
+        headers: _headers(jsonBody: false),
+      );
+      return _decodeResponse(resp, path: path);
+    }
+    final req = http.Request('DELETE', _uri(path));
+    req.headers.addAll(_headers(jsonBody: true));
+    req.body = jsonEncode(body);
+    final streamed = await _client.send(req);
+    final resp = await http.Response.fromStream(streamed);
+    return _decodeResponse(resp, path: path);
+  }
+
+  Future<dynamic> postMultipartFile(
+    String path, {
+    required String fieldName,
+    required List<int> bytes,
+    required String filename,
+    Map<String, String>? fields,
+  }) async {
+    final req = http.MultipartRequest('POST', _uri(path));
+    final h = _headers(jsonBody: false);
+    req.headers.addAll(h);
+    if (fields != null) req.fields.addAll(fields);
+    req.files.add(http.MultipartFile.fromBytes(
+      fieldName,
+      bytes,
+      filename: filename,
+    ));
+    final streamed = await _client.send(req);
+    final resp = await http.Response.fromStream(streamed);
+    return _decodeResponse(resp, path: path);
+  }
+
+  /// Generic SSE POST stream parser (used by Side-Ask and other SSE routes).
+  Stream<({String event, Map<String, dynamic> data})> streamSsePost(
+    String path,
+    Map<String, dynamic> body,
+  ) async* {
+    final req = http.Request('POST', _uri(path));
+    req.headers.addAll(_headers(jsonBody: true));
+    req.headers['Accept'] = 'text/event-stream';
+    req.body = jsonEncode(body);
+    final resp = await _client.send(req);
+    _captureCookies(resp);
+    if (resp.statusCode == 401) {
+      throw VeloceAuthRequiredException();
+    }
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      final raw = await resp.stream.bytesToString();
+      throw Exception('HTTP ${resp.statusCode}: $raw');
+    }
+    final ct = (resp.headers['content-type'] ?? '').toLowerCase();
+    if (!ct.contains('text/event-stream')) {
+      final raw = await resp.stream.bytesToString();
+      final decoded = raw.trim().isNotEmpty ? jsonDecode(raw) : <String, dynamic>{};
+      yield (event: 'done', data: _asMap(decoded));
+      return;
+    }
+
+    String currentEvent = 'message';
+    final dataLines = <String>[];
+    await for (final line
+        in resp.stream.transform(utf8.decoder).transform(const LineSplitter())) {
+      if (line.isEmpty) {
+        if (dataLines.isNotEmpty) {
+          final rawData = dataLines.join('\n').trim();
+          dataLines.clear();
+          if (rawData.isNotEmpty && rawData != '[DONE]') {
+            try {
+              final decoded = jsonDecode(rawData);
+              yield (event: currentEvent, data: _asMap(decoded));
+            } catch (_) {
+              yield (event: currentEvent, data: {'raw': rawData});
+            }
+          }
+        }
+        currentEvent = 'message';
+        continue;
+      }
+      if (line.startsWith('event:')) {
+        currentEvent = line.substring(6).trim();
+      } else if (line.startsWith('data:')) {
+        dataLines.add(line.substring(5).trimLeft());
+      }
+    }
+    if (dataLines.isNotEmpty) {
+      final rawData = dataLines.join('\n').trim();
+      if (rawData.isNotEmpty && rawData != '[DONE]') {
+        try {
+          yield (event: currentEvent, data: _asMap(jsonDecode(rawData)));
+        } catch (_) {}
+      }
+    }
   }
 
   void dispose() {

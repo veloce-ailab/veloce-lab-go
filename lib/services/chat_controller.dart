@@ -1,11 +1,14 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/chat_models.dart';
+import '../models/workspace_tools_models.dart';
 import 'instance_controller.dart';
 import 'veloce_api_client.dart';
+import 'veloce_api_workspace_ext.dart';
 
 enum SessionSortMode {
   updatedDesc,
@@ -30,6 +33,11 @@ class ChatController extends ChangeNotifier {
 
   String _selectedWorkspaceId = ''; // '' means all workspaces
   SessionSortMode _sortMode = SessionSortMode.updatedDesc;
+  bool _showArchived = false;
+  final Set<String> _pinnedSessionIds = {};
+  bool _forkEnabled = false;
+  RuntypeState _runtypeState = const RuntypeState();
+  List<SessionTaskItem> _sessionTasks = const [];
   ChatSessionItem? _activeSession;
   SessionUsageInfo _usage = const SessionUsageInfo();
 
@@ -104,12 +112,136 @@ class ChatController extends ChangeNotifier {
 
   String get selectedWorkspaceId => _selectedWorkspaceId;
   SessionSortMode get sortMode => _sortMode;
+  bool get showArchived => _showArchived;
+  Set<String> get pinnedSessionIds => Set.unmodifiable(_pinnedSessionIds);
+  bool isPinned(String sessionId) => _pinnedSessionIds.contains(sessionId);
+  bool get forkEnabled => _forkEnabled;
+  RuntypeState get runtypeState => _runtypeState;
+  List<SessionTaskItem> get sessionTasks => _sessionTasks;
   ChatSessionItem? get activeSession => _activeSession;
 
   void setSortMode(SessionSortMode mode) {
     if (_sortMode == mode) return;
     _sortMode = mode;
     notifyListeners();
+  }
+
+  void setShowArchived(bool value) {
+    if (_showArchived == value) return;
+    _showArchived = value;
+    notifyListeners();
+  }
+
+  Future<void> togglePinSession(String sessionId) async {
+    if (_pinnedSessionIds.contains(sessionId)) {
+      _pinnedSessionIds.remove(sessionId);
+    } else {
+      _pinnedSessionIds.add(sessionId);
+    }
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList('pinnedSessions', _pinnedSessionIds.toList());
+    } catch (_) {}
+  }
+
+  Future<void> _loadPinnedSessions() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getStringList('pinnedSessions');
+      if (saved != null) {
+        _pinnedSessionIds
+          ..clear()
+          ..addAll(saved);
+      }
+    } catch (_) {}
+  }
+
+  bool hasPendingApprovalFor(ChatSessionItem s) {
+    if (_activeSession?.id == s.id && _pendingApprovals.isNotEmpty) return true;
+    return s.latestRunStatus == 'pending_approval' ||
+        s.latestRunStatus == 'approval_required';
+  }
+
+  /// Generated files reported by the assistant via `report_generated_file`.
+  List<GeneratedFileItem> get generatedFiles {
+    final session = _activeSession;
+    if (session == null) return const [];
+    final byPath = <String, GeneratedFileItem>{};
+    for (final msg in session.messages) {
+      for (final op in msg.operations) {
+        if (op.toolName == 'report_generated_file' && !op.isFailed) {
+          String path = op.path;
+          String name = '';
+          String desc = '';
+          if (op.inputText.trim().startsWith('{')) {
+            try {
+              final decoded = jsonDecode(op.inputText);
+              if (decoded is Map) {
+                path = (decoded['path'] ?? path).toString();
+                name = (decoded['name'] ?? '').toString();
+                desc = (decoded['description'] ?? '').toString();
+              }
+            } catch (_) {}
+          }
+          if (path.isNotEmpty) {
+            final fallbackName =
+                path.contains('/') ? path.split('/').last : path;
+            byPath[path] = GeneratedFileItem(
+              path: path,
+              name: name.isNotEmpty ? name : fallbackName,
+              description: desc,
+            );
+          }
+        }
+      }
+    }
+    return byPath.values.toList();
+  }
+
+  /// Active structured `ask_user` prompt if the last message is from assistant
+  /// and contains an unanswered `ask_user` tool call.
+  AskUserPrompt? get activeAskUserPrompt {
+    final session = _activeSession;
+    if (session == null || session.messages.isEmpty || _isStreaming) return null;
+    final last = session.messages.last;
+    if (!last.isAssistant) return null;
+    for (final op in last.operations.reversed) {
+      if (op.toolName == 'ask_user' && !op.isFailed) {
+        for (final candidate in [op.outputText, op.inputText]) {
+          if (candidate.trim().startsWith('{')) {
+            try {
+              final decoded = jsonDecode(candidate);
+              if (decoded is Map) {
+                final prompt =
+                    AskUserPrompt.fromJson(Map<String, dynamic>.from(decoded));
+                if (prompt.question.isNotEmpty) return prompt;
+              }
+            } catch (_) {}
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  String exportActiveSessionMarkdown() {
+    final s = _activeSession;
+    if (s == null) return '';
+    final buf = StringBuffer();
+    buf.writeln('# ${s.title}');
+    buf.writeln();
+    buf.writeln('- Session ID: `${s.id}`');
+    if (s.modelName.isNotEmpty) buf.writeln('- Model: `${s.modelName}`');
+    buf.writeln();
+    for (final m in s.messages) {
+      final roleLabel = m.isUser ? 'User' : (m.isAssistant ? 'Assistant' : m.role);
+      buf.writeln('## $roleLabel');
+      buf.writeln();
+      if (m.content.isNotEmpty) buf.writeln(m.content);
+      buf.writeln();
+    }
+    return buf.toString();
   }
   SessionUsageInfo get usage => _usage;
 
@@ -171,9 +303,11 @@ class ChatController extends ChangeNotifier {
   }
 
   List<ChatSessionItem> get filteredSessions {
+    final archiveFiltered =
+        _sessions.where((s) => s.archived == _showArchived);
     final base = _selectedWorkspaceId.isEmpty
-        ? List<ChatSessionItem>.from(_sessions)
-        : _sessions
+        ? archiveFiltered.toList()
+        : archiveFiltered
             .where((s) =>
                 s.workspaceId == _selectedWorkspaceId ||
                 (s.workspaceId.isEmpty &&
@@ -181,6 +315,9 @@ class ChatController extends ChangeNotifier {
             .toList();
 
     base.sort((a, b) {
+      final pinA = _pinnedSessionIds.contains(a.id) ? 0 : 1;
+      final pinB = _pinnedSessionIds.contains(b.id) ? 0 : 1;
+      if (pinA != pinB) return pinA.compareTo(pinB);
       switch (_sortMode) {
         case SessionSortMode.updatedDesc:
           return b.updatedAt.compareTo(a.updatedAt);
@@ -290,6 +427,7 @@ class ChatController extends ChangeNotifier {
     notifyListeners();
 
     await _restoreSavedCookie();
+    await _loadPinnedSessions();
 
     try {
       final results = await Future.wait([
@@ -301,7 +439,7 @@ class ChatController extends ChangeNotifier {
           if (e is VeloceAuthRequiredException) throw e;
           return <WorkspaceItem>[];
         }),
-        _api.fetchSessions().catchError((Object e) {
+        _api.fetchSessions(includeArchived: true).catchError((Object e) {
           if (e is VeloceAuthRequiredException) throw e;
           return <ChatSessionItem>[];
         }),
@@ -310,6 +448,7 @@ class ChatController extends ChangeNotifier {
         _api.fetchMcpServers().catchError((Object _) => <NamedResourceItem>[]),
         _api.fetchKnowledgeBases().catchError((Object _) => <NamedResourceItem>[]),
         _api.fetchDevices().catchError((Object _) => <ConnectorDeviceItem>[]),
+        _api.checkForkEnabled().catchError((Object _) => false),
       ]);
 
       _catalog = results[0] as List<ChannelCatalogItem>;
@@ -320,6 +459,7 @@ class ChatController extends ChangeNotifier {
       _mcpServers = results[5] as List<NamedResourceItem>;
       _knowledgeBases = results[6] as List<NamedResourceItem>;
       _devices = results[7] as List<ConnectorDeviceItem>;
+      _forkEnabled = results[8] as bool;
       _authRequired = false;
 
       // Ensure default /root/workspace exists on first run (bound to local device)
@@ -448,6 +588,12 @@ class ChatController extends ChangeNotifier {
       } else {
         _pendingApprovals = const [];
       }
+      _runtypeState = await _api
+          .fetchRuntypeState(sessionId)
+          .catchError((_) => const RuntypeState());
+      _sessionTasks = await _api
+          .fetchSessionTasks(sessionId)
+          .catchError((_) => const <SessionTaskItem>[]);
     } catch (e) {
       _errorMessage = '加载会话失败: $e';
     } finally {
@@ -465,8 +611,16 @@ class ChatController extends ChangeNotifier {
       _usage = await _api
           .fetchSessionUsage(id)
           .catchError((_) => const SessionUsageInfo());
-      final sessions = await _api.fetchSessions().catchError((_) => _sessions);
+      final sessions = await _api
+          .fetchSessions(includeArchived: true)
+          .catchError((_) => _sessions);
       _sessions = sessions;
+      _runtypeState = await _api
+          .fetchRuntypeState(id)
+          .catchError((_) => _runtypeState);
+      _sessionTasks = await _api
+          .fetchSessionTasks(id)
+          .catchError((_) => _sessionTasks);
       final runIdToCheck =
           _activeRunId.isNotEmpty ? _activeRunId : detail.latestRunId;
       if (runIdToCheck.isNotEmpty) {
@@ -1067,6 +1221,178 @@ class ChatController extends ChangeNotifier {
     await refreshActiveSession();
   }
 
+  Future<void> archiveSession(String sessionId, bool archived) async {
+    try {
+      await _api.archiveSession(sessionId, archived);
+      _sessions = _sessions
+          .map((s) => s.id == sessionId ? s.copyWith(archived: archived) : s)
+          .toList();
+      if (_activeSession?.id == sessionId) {
+        _activeSession = _activeSession!.copyWith(archived: archived);
+      }
+      notifyListeners();
+    } catch (e) {
+      _errorMessage = '归档操作失败: $e';
+      notifyListeners();
+    }
+  }
+
+  Future<bool> forkFromMessage(String messageId) async {
+    final sessionId = _activeSession?.id;
+    if (sessionId == null || sessionId.isEmpty) return false;
+    try {
+      final newId = await _api.forkSession(sessionId, messageId);
+      if (newId.isEmpty) return false;
+      _sessions = await _api
+          .fetchSessions(includeArchived: true)
+          .catchError((_) => _sessions);
+      await selectSession(newId);
+      return true;
+    } catch (e) {
+      _errorMessage = '分支会话失败: $e';
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<void> setRuntypeGoal(String goal) async {
+    var session = _activeSession;
+    if (session == null) {
+      session = await createNewSession();
+      if (session == null) return;
+    }
+    try {
+      _runtypeState = await _api.setRuntypeGoal(session.id, goal.trim());
+      notifyListeners();
+    } catch (e) {
+      _errorMessage = '设置目标失败: $e';
+      notifyListeners();
+    }
+  }
+
+  Future<void> toggleRuntypePlanMode() async {
+    var session = _activeSession;
+    if (session == null) {
+      session = await createNewSession();
+      if (session == null) return;
+    }
+    try {
+      final next = _runtypeState.isPlanMode ? 'chat' : 'plan';
+      _runtypeState = await _api.setRuntypeMode(session.id, next);
+      notifyListeners();
+    } catch (e) {
+      _errorMessage = '切换计划模式失败: $e';
+      notifyListeners();
+    }
+  }
+
+  Future<void> approveRuntypePlan() async {
+    final sessionId = _activeSession?.id;
+    if (sessionId == null || sessionId.isEmpty) return;
+    try {
+      _runtypeState = await _api.updateRuntypePlan(
+        sessionId,
+        approved: true,
+        deferRun: true,
+      );
+      notifyListeners();
+      final prompt = _runtypeState.deferredRunPrompt;
+      if (prompt != null && prompt.trim().isNotEmpty) {
+        await sendMessage(prompt);
+      }
+    } catch (e) {
+      _errorMessage = '批准计划失败: $e';
+      notifyListeners();
+    }
+  }
+
+  Future<void> reviseRuntypePlan(String feedback) async {
+    final sessionId = _activeSession?.id;
+    if (sessionId == null || sessionId.isEmpty) return;
+    try {
+      _runtypeState = await _api.updateRuntypePlan(
+        sessionId,
+        approved: false,
+        feedback: feedback.trim(),
+        deferRun: true,
+      );
+      notifyListeners();
+      final prompt = _runtypeState.deferredRunPrompt;
+      if (prompt != null && prompt.trim().isNotEmpty) {
+        await sendMessage(prompt);
+      }
+    } catch (e) {
+      _errorMessage = '提交计划修订失败: $e';
+      notifyListeners();
+    }
+  }
+
+  Future<void> clearRuntypePlan() async {
+    final sessionId = _activeSession?.id;
+    if (sessionId == null || sessionId.isEmpty) return;
+    try {
+      _runtypeState = await _api.updateRuntypePlan(sessionId, clear: true);
+      notifyListeners();
+    } catch (e) {
+      _errorMessage = '清空计划失败: $e';
+      notifyListeners();
+    }
+  }
+
+  Future<void> addSessionTask(String title, {String description = ''}) async {
+    final sessionId = _activeSession?.id;
+    if (sessionId == null || sessionId.isEmpty || title.trim().isEmpty) return;
+    try {
+      final created = await _api.createSessionTask(
+        sessionId,
+        title: title.trim(),
+        description: description.trim(),
+      );
+      _sessionTasks = [..._sessionTasks, created];
+      notifyListeners();
+    } catch (e) {
+      _errorMessage = '创建任务失败: $e';
+      notifyListeners();
+    }
+  }
+
+  Future<void> updateSessionTaskStatus(String taskId, String status) async {
+    final sessionId = _activeSession?.id;
+    if (sessionId == null || sessionId.isEmpty) return;
+    try {
+      final updated = await _api.updateSessionTask(
+        sessionId,
+        taskId,
+        status: status,
+      );
+      _sessionTasks =
+          _sessionTasks.map((t) => t.id == taskId ? updated : t).toList();
+      notifyListeners();
+    } catch (e) {
+      _errorMessage = '更新任务状态失败: $e';
+      notifyListeners();
+    }
+  }
+
+  Future<void> deleteSessionTask(String taskId) async {
+    final sessionId = _activeSession?.id;
+    if (sessionId == null || sessionId.isEmpty) return;
+    try {
+      await _api.deleteSessionTask(sessionId, taskId);
+      _sessionTasks = _sessionTasks.where((t) => t.id != taskId).toList();
+      notifyListeners();
+    } catch (e) {
+      _errorMessage = '删除任务失败: $e';
+      notifyListeners();
+    }
+  }
+
+  void attachUploadedFile(UploadedFileItem item) {
+    if (_pendingAttachments.any((a) => a.id == item.id)) return;
+    _pendingAttachments.add(item);
+    notifyListeners();
+  }
+
   void clearError() {
     _errorMessage = null;
     notifyListeners();
@@ -1126,7 +1452,9 @@ class ChatController extends ChangeNotifier {
           _usage = await _api
               .fetchSessionUsage(current.id)
               .catchError((_) => _usage);
-          _sessions = await _api.fetchSessions().catchError((_) => _sessions);
+          _sessions = await _api
+              .fetchSessions(includeArchived: true)
+              .catchError((_) => _sessions);
         }
         notifyListeners();
       }

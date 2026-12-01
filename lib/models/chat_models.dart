@@ -566,6 +566,34 @@ class TimelineSegment {
       );
 }
 
+class MessageAttachmentItem {
+  final String id;
+  final String name;
+  final String mimeType;
+
+  const MessageAttachmentItem({
+    required this.id,
+    required this.name,
+    this.mimeType = '',
+  });
+
+  bool get isImage =>
+      mimeType.toLowerCase().startsWith('image/') ||
+      name.toLowerCase().endsWith('.png') ||
+      name.toLowerCase().endsWith('.jpg') ||
+      name.toLowerCase().endsWith('.jpeg') ||
+      name.toLowerCase().endsWith('.webp') ||
+      name.toLowerCase().endsWith('.gif');
+
+  factory MessageAttachmentItem.fromJson(Map<String, dynamic> json) {
+    return MessageAttachmentItem(
+      id: (json['id'] ?? json['file_id'] ?? '').toString(),
+      name: (json['name'] ?? 'file').toString(),
+      mimeType: (json['mime_type'] ?? json['type'] ?? '').toString(),
+    );
+  }
+}
+
 class ChatMessageItem {
   final String id;
   final String role; // 'user' | 'assistant' | 'system' | 'tool'
@@ -575,6 +603,7 @@ class ChatMessageItem {
   final List<String> toolSummaries;
   final List<OperationRecordItem> operations;
   final List<TimelineSegment> timeline;
+  final List<MessageAttachmentItem> attachments;
   final String createdAt;
 
   const ChatMessageItem({
@@ -586,8 +615,12 @@ class ChatMessageItem {
     this.toolSummaries = const [],
     this.operations = const [],
     this.timeline = const [],
+    this.attachments = const [],
     this.createdAt = '',
   });
+
+  bool get isUser => role == 'user';
+  bool get isAssistant => role == 'assistant';
 
   String get visibleText =>
       (displayContent != null && displayContent!.trim().isNotEmpty)
@@ -729,6 +762,26 @@ class ChatMessageItem {
       );
     }
 
+    final rawAttachments = json['attachments'] ?? json['files'];
+    List<dynamic>? attList;
+    if (rawAttachments is List) {
+      attList = rawAttachments;
+    } else if (rawAttachments is String &&
+        rawAttachments.trim().startsWith('[')) {
+      try {
+        final decoded = jsonDecode(rawAttachments);
+        if (decoded is List) attList = decoded;
+      } catch (_) {}
+    }
+    final attachments = attList != null
+        ? attList
+            .whereType<Map>()
+            .map((e) =>
+                MessageAttachmentItem.fromJson(Map<String, dynamic>.from(e)))
+            .where((a) => a.id.isNotEmpty)
+            .toList()
+        : const <MessageAttachmentItem>[];
+
     return ChatMessageItem(
       id: (json['id'] ?? DateTime.now().microsecondsSinceEpoch).toString(),
       role: (json['role'] ?? 'assistant').toString(),
@@ -738,6 +791,7 @@ class ChatMessageItem {
       toolSummaries: tools,
       operations: ops,
       timeline: segments,
+      attachments: attachments,
       createdAt: (json['created_at'] ?? '').toString(),
     );
   }

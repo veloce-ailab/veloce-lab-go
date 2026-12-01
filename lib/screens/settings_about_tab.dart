@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../models/instance_state.dart';
 import '../services/instance_controller.dart';
@@ -208,6 +209,67 @@ class _SettingsAboutTabState extends State<SettingsAboutTab> {
         _sectionCard(
           title: '源码',
           children: [
+            InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: () => launchUrl(
+                Uri.parse('https://github.com/veloce-ailab/veloce-lab'),
+                mode: LaunchMode.externalApplication,
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(
+                  children: [
+                    const Icon(Icons.code_rounded, size: 17, color: Colors.white70),
+                    const SizedBox(width: 10),
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Veloce Lab（原版服务端与 Web）',
+                              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                          SizedBox(height: 2),
+                          Text('github.com/veloce-ailab/veloce-lab',
+                              style: TextStyle(fontSize: 11.5, color: Colors.white54)),
+                        ],
+                      ),
+                    ),
+                    Icon(Icons.open_in_new_rounded,
+                        size: 16, color: Colors.white.withValues(alpha: 0.45)),
+                  ],
+                ),
+              ),
+            ),
+            InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: () => launchUrl(
+                Uri.parse('https://github.com/veloce-ailab/veloce-lab-go'),
+                mode: LaunchMode.externalApplication,
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(
+                  children: [
+                    const Icon(Icons.phone_android_rounded,
+                        size: 17, color: Colors.white70),
+                    const SizedBox(width: 10),
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Veloce Lab Go（Android Flutter 客户端）',
+                              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                          SizedBox(height: 2),
+                          Text('github.com/veloce-ailab/veloce-lab-go',
+                              style: TextStyle(fontSize: 11.5, color: Colors.white54)),
+                        ],
+                      ),
+                    ),
+                    Icon(Icons.open_in_new_rounded,
+                        size: 16, color: Colors.white.withValues(alpha: 0.45)),
+                  ],
+                ),
+              ),
+            ),
           ],
         ),
         _sectionCard(

@@ -11,10 +11,26 @@ import '../models/instance_state.dart';
 import '../services/chat_controller.dart';
 import '../services/instance_controller.dart';
 import '../services/session_terminal_controller.dart';
+import '../services/veloce_api_client.dart';
 import '../theme/app_theme.dart';
 import '../widgets/chat_drawers.dart';
+import '../widgets/chat_enhancements.dart';
 import '../widgets/operation_timeline.dart';
 import '../widgets/tap_scale.dart';
+import 'modules/community_screen.dart';
+import 'modules/file_library_screen.dart';
+import 'modules/image_studio_screen.dart';
+import 'modules/knowledge_screen.dart';
+import 'modules/mcp_screen.dart';
+import 'modules/memory_screen.dart';
+import 'modules/scheduler_delivery_screen.dart';
+import 'modules/skills_screen.dart';
+import 'workspace_tools/explorer_screen.dart';
+import 'workspace_tools/git_screen.dart';
+import 'workspace_tools/quota_monitor_screen.dart';
+import 'workspace_tools/remote_terminal_screen.dart';
+import 'workspace_tools/side_ask_screen.dart';
+import 'workspace_tools/timeline_screen.dart';
 
 class ChatHomeScreen extends StatefulWidget {
   final ChatController chatController;
@@ -60,15 +76,203 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _scrollCtrl.addListener(_onScroll);
+    _inputCtrl.addListener(_onInputChanged);
+  }
+
+  void _onInputChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _scrollCtrl.removeListener(_onScroll);
+    _inputCtrl.removeListener(_onInputChanged);
     _inputCtrl.dispose();
     _scrollCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _handleSlashCommand(String cmd) async {
+    _inputCtrl.clear();
+    final chat = widget.chatController;
+    if (cmd == '/file') {
+      await _pickAndAttachFile();
+    } else if (cmd == '/files') {
+      final picked = await Navigator.of(context).push<UploadedFileItem>(
+        MaterialPageRoute(
+          builder: (_) => FileLibraryScreen(
+            chatController: chat,
+            pickMode: true,
+          ),
+        ),
+      );
+      if (picked != null) {
+        chat.attachUploadedFile(picked);
+      }
+    } else if (cmd == '/compact') {
+      final ok = await chat.compactActiveSession();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(ok ? '上下文已压缩' : '压缩失败或消息过少')),
+        );
+      }
+    } else if (cmd == '/plan') {
+      await chat.toggleRuntypePlanMode();
+    } else if (cmd == '/goal') {
+      final ctrl = TextEditingController(text: chat.runtypeState.goal);
+      final res = await showDialog<String?>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('设置长期目标 (/goal)'),
+          content: TextField(
+            controller: ctrl,
+            maxLines: 3,
+            autofocus: true,
+            decoration: const InputDecoration(hintText: '输入目标，留空清除'),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(null),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
+              child: const Text('保存'),
+            ),
+          ],
+        ),
+      );
+      ctrl.dispose();
+      if (res != null) {
+        await chat.setRuntypeGoal(res);
+      }
+    }
+  }
+
+  void _openCommandPalette() {
+    final chat = widget.chatController;
+    void push(Widget page) {
+      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
+    }
+
+    showCommandPaletteDialog(
+      context,
+      sessions: chat.sessions,
+      onSelectSession: (id) => chat.selectSession(id),
+      actions: [
+        PaletteAction(
+          id: 'new_chat',
+          title: '新建对话',
+          icon: Icons.edit_square,
+          onRun: () => chat.createNewSession(),
+        ),
+        PaletteAction(
+          id: 'explorer',
+          title: '工作区文件浏览 & 生成文件',
+          subtitle: 'Explorer / Chat Files',
+          icon: Icons.folder_outlined,
+          onRun: () => push(ExplorerScreen(
+            chatController: chat,
+            onInsertPathToChat: (p) {
+              _inputCtrl.text =
+                  '${_inputCtrl.text}${_inputCtrl.text.isEmpty ? "" : " "}$p';
+            },
+          )),
+        ),
+        PaletteAction(
+          id: 'git',
+          title: 'Git 源代码管理',
+          subtitle: '状态、Diff、提交、分支、同步',
+          icon: Icons.call_split_rounded,
+          onRun: () => push(GitScreen(chatController: chat)),
+        ),
+        PaletteAction(
+          id: 'side_ask',
+          title: '侧边快问 (Side-Ask)',
+          icon: Icons.question_answer_outlined,
+          onRun: () => push(SideAskScreen(chatController: chat)),
+        ),
+        PaletteAction(
+          id: 'timeline',
+          title: '执行时间线',
+          icon: Icons.timeline_rounded,
+          onRun: () => push(TimelineScreen(chatController: chat)),
+        ),
+        PaletteAction(
+          id: 'remote_term',
+          title: '远端设备终端 & SSH',
+          icon: Icons.terminal_rounded,
+          onRun: () => push(RemoteTerminalAndSshScreen(chatController: chat)),
+        ),
+        PaletteAction(
+          id: 'tasks',
+          title: '会话任务计划',
+          icon: Icons.checklist_rounded,
+          onRun: () => showSessionTasksSheet(context, chat),
+        ),
+        PaletteAction(
+          id: 'knowledge',
+          title: '知识库管理',
+          icon: Icons.menu_book_outlined,
+          onRun: () => push(KnowledgeScreen(chatController: chat)),
+        ),
+        PaletteAction(
+          id: 'skills',
+          title: '技能管理',
+          icon: Icons.auto_fix_high_rounded,
+          onRun: () => push(SkillsScreen(chatController: chat)),
+        ),
+        PaletteAction(
+          id: 'mcp',
+          title: 'MCP 服务器',
+          icon: Icons.cable_rounded,
+          onRun: () => push(McpServersScreen(chatController: chat)),
+        ),
+        PaletteAction(
+          id: 'memory',
+          title: '长期记忆',
+          icon: Icons.psychology_outlined,
+          onRun: () => push(MemoryScreen(chatController: chat)),
+        ),
+        PaletteAction(
+          id: 'files',
+          title: '个人文件库',
+          icon: Icons.folder_copy_outlined,
+          onRun: () => push(FileLibraryScreen(chatController: chat)),
+        ),
+        PaletteAction(
+          id: 'images',
+          title: '图片生成工作室',
+          icon: Icons.image_outlined,
+          onRun: () => push(ImageStudioScreen(chatController: chat)),
+        ),
+        PaletteAction(
+          id: 'scheduler',
+          title: '定时任务 & 结果投递',
+          icon: Icons.schedule_send_outlined,
+          onRun: () => push(SchedulerAndDeliveryScreen(chatController: chat)),
+        ),
+        PaletteAction(
+          id: 'community',
+          title: '社区',
+          icon: Icons.explore_outlined,
+          onRun: () => push(CommunityScreen(chatController: chat)),
+        ),
+        PaletteAction(
+          id: 'quota',
+          title: '上游渠道配额监控',
+          icon: Icons.account_balance_wallet_outlined,
+          onRun: () => push(QuotaMonitorScreen(chatController: chat)),
+        ),
+        PaletteAction(
+          id: 'settings',
+          title: '打开设置',
+          icon: Icons.settings_outlined,
+          onRun: widget.onOpenSettings,
+        ),
+      ],
+    );
   }
 
   @override
@@ -695,6 +899,12 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
                         ],
                         const SizedBox(width: 8),
                         _FrostedCircleButton(
+                          tooltip: '命令面板（搜索命令与功能页）',
+                          icon: Icons.search_rounded,
+                          onTap: _openCommandPalette,
+                        ),
+                        const SizedBox(width: 8),
+                        _FrostedCircleButton(
                           tooltip: 'Web 端工作台（外部插件入口）',
                           icon: Icons.language_rounded,
                           onTap: widget.onOpenWebUi,
@@ -809,10 +1019,28 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
                                           final m = messages[index];
                                           return _MessageBubble(
                                             message: m,
+                                            api: chat.api,
                                             onRestart: m.id.startsWith('local_')
                                                 ? null
                                                 : () => chat
                                                     .restartFromMessage(m.id),
+                                            onFork: (chat.forkEnabled &&
+                                                    !m.id.startsWith('local_'))
+                                                ? () async {
+                                                    final ok = await chat
+                                                        .forkFromMessage(m.id);
+                                                    if (ok && context.mounted) {
+                                                      ScaffoldMessenger.of(
+                                                              context)
+                                                          .showSnackBar(
+                                                        const SnackBar(
+                                                          content:
+                                                              Text('已创建分支会话'),
+                                                        ),
+                                                      );
+                                                    }
+                                                  }
+                                                : null,
                                           );
                                         }
                                         return _StreamingAssistantBubble(
@@ -856,6 +1084,24 @@ class _ChatHomeScreenState extends State<ChatHomeScreen>
                       ],
                     ),
                   ),
+
+                  // Structured Ask-User prompt card
+                  if (chat.activeAskUserPrompt != null)
+                    AskUserPromptCard(
+                      prompt: chat.activeAskUserPrompt!,
+                      onSubmit: (answer) => _send(answer),
+                    ),
+
+                  // Runtype (Goal / Plan) status bar
+                  RuntypeBannerBar(chatController: chat),
+
+                  // Slash Command autocomplete popup
+                  if (_inputCtrl.text.startsWith('/') &&
+                      !_inputCtrl.text.contains(' '))
+                    SlashCommandMenu(
+                      query: _inputCtrl.text,
+                      onSelect: _handleSlashCommand,
+                    ),
 
                   // Bottom Permission Approval Bar
                   PendingApprovalBar(
@@ -1319,16 +1565,21 @@ class _QuickActionCard extends StatelessWidget {
 
 class _MessageBubble extends StatelessWidget {
   final ChatMessageItem message;
+  final VeloceApiClient api;
   final VoidCallback? onRestart;
+  final VoidCallback? onFork;
 
   const _MessageBubble({
     required this.message,
+    required this.api,
     this.onRestart,
+    this.onFork,
   });
 
   @override
   Widget build(BuildContext context) {
     final isUser = message.role == 'user';
+    final imageAtts = message.attachments.where((a) => a.isImage).toList();
 
     if (isUser) {
       return Align(
@@ -1351,13 +1602,33 @@ class _MessageBubble extends StatelessWidget {
               color: Colors.white.withValues(alpha: 0.08),
             ),
           ),
-          child: SelectableText(
-            message.visibleText,
-            style: const TextStyle(
-              fontSize: 14.5,
-              height: 1.5,
-              color: Color(0xFFF0F3FA),
-            ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              if (imageAtts.isNotEmpty) ...[
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final att in imageAtts)
+                      ChatImageThumbnail(
+                        imageUrl: api.fileDownloadUrl(att.id),
+                        headers: api.authHeaders(),
+                        name: att.name,
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+              ],
+              SelectableText(
+                message.visibleText,
+                style: const TextStyle(
+                  fontSize: 14.5,
+                  height: 1.5,
+                  color: Color(0xFFF0F3FA),
+                ),
+              ),
+            ],
           ),
         ),
       );
@@ -1432,6 +1703,25 @@ class _MessageBubble extends StatelessWidget {
                       Icons.replay_rounded,
                       size: 15,
                       color: Colors.white.withValues(alpha: 0.38),
+                    ),
+                  ),
+                ),
+              ],
+              if (onFork != null) ...[
+                const SizedBox(width: 8),
+                Tooltip(
+                  message: '从此消息分叉新会话',
+                  child: TapScale(
+                    borderRadius: BorderRadius.circular(8),
+                    scaleDown: 0.88,
+                    onTap: onFork,
+                    child: Padding(
+                      padding: const EdgeInsets.all(6),
+                      child: Icon(
+                        Icons.call_split_rounded,
+                        size: 15,
+                        color: Colors.white.withValues(alpha: 0.38),
+                      ),
                     ),
                   ),
                 ),

@@ -18,18 +18,56 @@ class AppTheme {
   static final ValueNotifier<Color> primaryNotifier =
       ValueNotifier<Color>(defaultPrimary);
 
+  static final ValueNotifier<ThemeMode> themeModeNotifier =
+      ValueNotifier<ThemeMode>(ThemeMode.dark);
+
+  static final ValueNotifier<String> localeNotifier =
+      ValueNotifier<String>('zh');
+
   static Color get primarySeed => primaryNotifier.value;
+  static ThemeMode get themeMode => themeModeNotifier.value;
+  static String get localeCode => localeNotifier.value;
 
   static Future<void> loadPrimary() async {
     final prefs = await SharedPreferences.getInstance();
     final v = prefs.getInt('themePrimaryColor');
     if (v != null) primaryNotifier.value = Color(v);
+    final modeStr = prefs.getString('themeMode');
+    if (modeStr == 'light') {
+      themeModeNotifier.value = ThemeMode.light;
+    } else if (modeStr == 'system') {
+      themeModeNotifier.value = ThemeMode.system;
+    } else {
+      themeModeNotifier.value = ThemeMode.dark;
+    }
+    final loc = prefs.getString('appLocale');
+    if (loc == 'en' || loc == 'zh') {
+      localeNotifier.value = loc!;
+    }
   }
 
   static Future<void> setPrimary(Color c) async {
     primaryNotifier.value = c;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt('themePrimaryColor', c.toARGB32());
+  }
+
+  static Future<void> setThemeMode(ThemeMode mode) async {
+    themeModeNotifier.value = mode;
+    final prefs = await SharedPreferences.getInstance();
+    final raw = switch (mode) {
+      ThemeMode.light => 'light',
+      ThemeMode.system => 'system',
+      ThemeMode.dark => 'dark',
+    };
+    await prefs.setString('themeMode', raw);
+  }
+
+  static Future<void> setLocaleCode(String code) async {
+    if (code != 'zh' && code != 'en') return;
+    localeNotifier.value = code;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('appLocale', code);
   }
   static const Color accentViolet = Color(0xFF8B7CFF);
   static const Color successGreen = Color(0xFF34D399);

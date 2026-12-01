@@ -48,6 +48,9 @@ class _AppShellState extends State<AppShell> {
       if (mounted) {
         widget.chatController.syncAll();
         _syncSettings();
+        if (widget.controller.config.autoOpenWorkspace && !_showingWebUi) {
+          _openWebUi();
+        }
       }
     };
     widget.controller.addListener(_onInstanceChanged);

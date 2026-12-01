@@ -12,10 +12,16 @@ import 'settings_account_tab.dart';
 import 'settings_agents_tab.dart';
 import 'settings_assistant_prefs_tab.dart';
 import 'settings_channels_tab.dart';
+import 'settings_extra/settings_admin_and_system_page.dart';
+import 'settings_extra/settings_billing_page.dart';
+import 'settings_extra/settings_devices_page.dart';
+import 'settings_extra/settings_market_page.dart';
+import 'settings_extra/settings_message_channels_page.dart';
 import 'settings_messages_tab.dart';
 import 'settings_plugins_tab.dart';
 import 'settings_tools_tab.dart';
 import 'settings_usage_tab.dart';
+import 'workspace_tools/quota_monitor_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
   final InstanceController controller;
@@ -116,8 +122,8 @@ class SettingsScreen extends StatelessWidget {
                     _CategoryTile(
                       icon: Icons.palette_outlined,
                       iconColor: AppTheme.primarySeed,
-                      title: '主题色',
-                      subtitle: '自定义应用主题色（默认绿色）',
+                      title: '外观与语言',
+                      subtitle: '深浅色主题、应用主题色与界面语言',
                       onTap: () => _push(context, const _ThemeColorPage()),
                     ),
                     const Divider(height: 1),
@@ -190,6 +196,40 @@ class SettingsScreen extends StatelessWidget {
                           chatController: chatController,
                           settingsController: settingsController,
                         ),
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    _CategoryTile(
+                      icon: Icons.devices_other_rounded,
+                      iconColor: const Color(0xFF34D399),
+                      title: '设备与连接器',
+                      subtitle: '管理已连接设备、配对 Token、SSH 远程设备与凭证',
+                      onTap: () => _push(
+                        context,
+                        SettingsDevicesPage(chatController: chatController),
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    _CategoryTile(
+                      icon: Icons.forum_outlined,
+                      iconColor: const Color(0xFF60A5FA),
+                      title: '外部消息渠道',
+                      subtitle: '配置 Telegram / Discord / QQ / 微信等消息接入',
+                      onTap: () => _push(
+                        context,
+                        SettingsMessageChannelsPage(
+                            chatController: chatController),
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    _CategoryTile(
+                      icon: Icons.account_balance_wallet_outlined,
+                      iconColor: AppTheme.successGreen,
+                      title: '上游配额监控',
+                      subtitle: '实时查看各上游渠道余额与可用配额',
+                      onTap: () => _push(
+                        context,
+                        QuotaMonitorScreen(chatController: chatController),
                       ),
                     ),
                   ],
@@ -297,6 +337,51 @@ class SettingsScreen extends StatelessWidget {
                         ),
                       ),
                     ),
+                    const Divider(height: 1),
+                    _CategoryTile(
+                      icon: Icons.storefront_outlined,
+                      iconColor: const Color(0xFF38BDF8),
+                      title: '插件市场与外部源',
+                      subtitle: '浏览安装市场插件、管理外部插件源',
+                      onTap: () => _push(
+                        context,
+                        SettingsMarketPage(chatController: chatController),
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    _CategoryTile(
+                      icon: Icons.payments_outlined,
+                      iconColor: AppTheme.warningAmber,
+                      title: '计费与配额（管理员）',
+                      subtitle: '配置模型定价与用户消费配额',
+                      onTap: () => _push(
+                        context,
+                        SettingsBillingPage(chatController: chatController),
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    _CategoryTile(
+                      icon: Icons.manage_accounts_outlined,
+                      iconColor: const Color(0xFFF472B6),
+                      title: '用户管理（管理员）',
+                      subtitle: '查看、创建、编辑与删除实例用户',
+                      onTap: () => _push(
+                        context,
+                        SettingsAdminUsersPage(chatController: chatController),
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    _CategoryTile(
+                      icon: Icons.tune_rounded,
+                      iconColor: const Color(0xFF94A3B8),
+                      title: '系统代理与新手引导',
+                      subtitle: '配置网络代理、全局开关与初始化检查清单',
+                      onTap: () => _push(
+                        context,
+                        SettingsSystemAndGuidePage(
+                            chatController: chatController),
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -343,22 +428,87 @@ class _ThemeColorPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<Color>(
-      valueListenable: AppTheme.primaryNotifier,
-      builder: (context, current, _) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        AppTheme.primaryNotifier,
+        AppTheme.themeModeNotifier,
+        AppTheme.localeNotifier,
+      ]),
+      builder: (context, _) {
+        final current = AppTheme.primarySeed;
+        final mode = AppTheme.themeMode;
+        final locale = AppTheme.localeCode;
         return Scaffold(
-          appBar: AppBar(title: const Text('主题色')),
+          appBar: AppBar(title: const Text('外观与语言')),
           body: ListView(
             padding: const EdgeInsets.all(16),
             children: [
               _ThemePreview(color: current),
               const SizedBox(height: 18),
               Text(
-                '预设颜色',
+                '显示模式',
                 style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w600,
-                  color: Colors.white.withValues(alpha: 0.55),
+                  color: Theme.of(context)
+                      .colorScheme
+                      .onSurface
+                      .withValues(alpha: 0.6),
+                ),
+              ),
+              const SizedBox(height: 10),
+              SegmentedButton<ThemeMode>(
+                segments: const [
+                  ButtonSegment(
+                    value: ThemeMode.dark,
+                    icon: Icon(Icons.dark_mode_outlined, size: 17),
+                    label: Text('深色'),
+                  ),
+                  ButtonSegment(
+                    value: ThemeMode.light,
+                    icon: Icon(Icons.light_mode_outlined, size: 17),
+                    label: Text('浅色'),
+                  ),
+                  ButtonSegment(
+                    value: ThemeMode.system,
+                    icon: Icon(Icons.brightness_auto_outlined, size: 17),
+                    label: Text('跟随系统'),
+                  ),
+                ],
+                selected: {mode},
+                onSelectionChanged: (s) => AppTheme.setThemeMode(s.first),
+              ),
+              const SizedBox(height: 18),
+              Text(
+                '界面语言',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: Theme.of(context)
+                      .colorScheme
+                      .onSurface
+                      .withValues(alpha: 0.6),
+                ),
+              ),
+              const SizedBox(height: 10),
+              SegmentedButton<String>(
+                segments: const [
+                  ButtonSegment(value: 'zh', label: Text('简体中文')),
+                  ButtonSegment(value: 'en', label: Text('English')),
+                ],
+                selected: {locale},
+                onSelectionChanged: (s) => AppTheme.setLocaleCode(s.first),
+              ),
+              const SizedBox(height: 18),
+              Text(
+                '预设主题色',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: Theme.of(context)
+                      .colorScheme
+                      .onSurface
+                      .withValues(alpha: 0.6),
                 ),
               ),
               const SizedBox(height: 10),
@@ -374,12 +524,15 @@ class _ThemeColorPage extends StatelessWidget {
                         width: 76,
                         padding: const EdgeInsets.symmetric(vertical: 12),
                         decoration: BoxDecoration(
-                          color: AppTheme.pillSurface,
+                          color: Theme.of(context).colorScheme.surfaceContainerHighest,
                           borderRadius: BorderRadius.circular(16),
                           border: Border.all(
                             color: current.toARGB32() == p.$2.toARGB32()
                                 ? p.$2
-                                : Colors.white.withValues(alpha: 0.08),
+                                : Theme.of(context)
+                                    .colorScheme
+                                    .outline
+                                    .withValues(alpha: 0.2),
                             width: 1.6,
                           ),
                         ),
@@ -409,12 +562,15 @@ class _ThemeColorPage extends StatelessWidget {
               ),
               const SizedBox(height: 14),
               Text(
-                '主题色会立即应用到整个应用并保存在本机。WebView 工作台的配色由'
+                '外观与主题色会立即应用到整个应用并保存在本机。WebView 工作台的配色由'
                 '服务端的「设置 → 主题设置」控制，与此处相互独立。',
                 style: TextStyle(
                   fontSize: 11.5,
                   height: 1.55,
-                  color: Colors.white.withValues(alpha: 0.45),
+                  color: Theme.of(context)
+                      .colorScheme
+                      .onSurface
+                      .withValues(alpha: 0.5),
                 ),
               ),
             ],

@@ -112,6 +112,18 @@ class SettingsController extends ChangeNotifier {
     }
   }
 
+  Future<String?> sendPasswordEmailCode() async {
+    try {
+      await _api.sendPasswordEmailCode();
+      return null;
+    } on VeloceEndpointUnavailableException {
+      return '当前服务端未开放邮箱验证码接口';
+    } catch (e) {
+      if (e.toString().contains('HTTP 404')) return '当前服务端未开放邮箱验证码接口';
+      return e.toString();
+    }
+  }
+
   Future<String?> changePassword({
     required String currentPassword,
     required String newPassword,

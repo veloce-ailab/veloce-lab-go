@@ -272,20 +272,32 @@ void main() {
       for (final entry in [
         '账户资料',
         '安全',
-        '主题色',
+        '外观与语言',
         '通知与消息',
         '渠道与模型',
         '助理管理',
         '助手偏好',
+        '设备与连接器',
+        '外部消息渠道',
+        '上游配额监控',
         '连接模式与远程实例',
         '容器环境与构建',
         '后台运行保活',
         '插件管理',
         '已注册工具',
         '使用统计',
+        '插件市场与外部源',
+        '计费与配额（管理员）',
+        '用户管理（管理员）',
+        '系统代理与新手引导',
         'PRoot 控制台与日志',
         '关于',
       ]) {
+        await tester.scrollUntilVisible(
+          find.text(entry),
+          300,
+          scrollable: find.byType(Scrollable).first,
+        );
         expect(find.text(entry), findsOneWidget, reason: 'missing $entry');
       }
 

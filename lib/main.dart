@@ -47,20 +47,29 @@ class _VeloceLabGoAppState extends State<VeloceLabGoApp> {
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<Color>(
-      valueListenable: AppTheme.primaryNotifier,
-      builder: (context, color, _) => _buildApp(color),
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        AppTheme.primaryNotifier,
+        AppTheme.themeModeNotifier,
+        AppTheme.localeNotifier,
+      ]),
+      builder: (context, _) => _buildApp(
+        AppTheme.primarySeed,
+        AppTheme.themeMode,
+        AppTheme.localeCode,
+      ),
     );
   }
 
-  Widget _buildApp(Color color) {
+  Widget _buildApp(Color color, ThemeMode mode, String localeCode) {
     return MaterialApp(
-      key: ValueKey(color.toARGB32()),
+      key: ValueKey('${color.toARGB32()}_${mode.name}_$localeCode'),
       title: 'Veloce Lab Go',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme(),
       darkTheme: AppTheme.darkTheme(),
-      themeMode: ThemeMode.dark,
+      themeMode: mode,
+      locale: Locale(localeCode),
       home: AppShell(
         controller: _controller,
         chatController: _chatController,

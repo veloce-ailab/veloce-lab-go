@@ -2,9 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../models/instance_state.dart';
+import '../screens/workspace_tools/explorer_screen.dart';
+import '../screens/workspace_tools/git_screen.dart';
+import '../screens/workspace_tools/quota_monitor_screen.dart';
+import '../screens/workspace_tools/remote_terminal_screen.dart';
+import '../screens/workspace_tools/side_ask_screen.dart';
+import '../screens/workspace_tools/timeline_screen.dart';
 import '../services/chat_controller.dart';
 import '../services/instance_controller.dart';
 import '../theme/app_theme.dart';
+import 'chat_enhancements.dart';
 
 export 'left_sidebar_drawer.dart';
 
@@ -419,6 +426,65 @@ class _RightSessionInfoDrawerState extends State<RightSessionInfoDrawer> {
                               );
                             },
                           ),
+                          const SizedBox(height: 6),
+                          ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            dense: true,
+                            title: const Text('最大输出 Token (maxTokens)',
+                                style: TextStyle(fontSize: 12.5)),
+                            trailing: Text(
+                              session.maxTokens > 0
+                                  ? '${session.maxTokens}'
+                                  : '默认',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: AppTheme.primarySeed,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            onTap: () async {
+                              final ctrl = TextEditingController(
+                                text: session.maxTokens > 0
+                                    ? '${session.maxTokens}'
+                                    : '',
+                              );
+                              final ok = await showDialog<bool>(
+                                context: context,
+                                builder: (ctx) => AlertDialog(
+                                  title: const Text('设置最大输出 Token'),
+                                  content: TextField(
+                                    controller: ctrl,
+                                    keyboardType: TextInputType.number,
+                                    decoration: const InputDecoration(
+                                      labelText: 'max_tokens（留空或 0 表示默认）',
+                                    ),
+                                  ),
+                                  actions: [
+                                    TextButton(
+                                      onPressed: () =>
+                                          Navigator.of(ctx).pop(false),
+                                      child: const Text('取消'),
+                                    ),
+                                    FilledButton(
+                                      onPressed: () =>
+                                          Navigator.of(ctx).pop(true),
+                                      child: const Text('保存'),
+                                    ),
+                                  ],
+                                ),
+                              );
+                              if (ok == true) {
+                                final parsed =
+                                    int.tryParse(ctrl.text.trim()) ?? 0;
+                                await chat.updateActiveSessionSettings(
+                                  session.copyWith(
+                                    maxTokens: parsed < 0 ? 0 : parsed,
+                                  ),
+                                );
+                              }
+                              ctrl.dispose();
+                            },
+                          ),
                         ],
                       ),
                     ),
@@ -557,10 +623,175 @@ class _RightSessionInfoDrawerState extends State<RightSessionInfoDrawer> {
                   ],
                   const SizedBox(height: 12),
 
+                  // Workspace Tools Card
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            '工作区工具',
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              ActionChip(
+                                avatar: const Icon(Icons.folder_outlined,
+                                    size: 16),
+                                label: const Text('文件浏览',
+                                    style: TextStyle(fontSize: 12)),
+                                onPressed: () {
+                                  Navigator.of(context).pop();
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) => ExplorerScreen(
+                                        chatController: chat,
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                              ActionChip(
+                                avatar: const Icon(Icons.call_split_rounded,
+                                    size: 16),
+                                label: const Text('Git 管理',
+                                    style: TextStyle(fontSize: 12)),
+                                onPressed: () {
+                                  Navigator.of(context).pop();
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) =>
+                                          GitScreen(chatController: chat),
+                                    ),
+                                  );
+                                },
+                              ),
+                              ActionChip(
+                                avatar: const Icon(
+                                    Icons.question_answer_outlined,
+                                    size: 16),
+                                label: const Text('侧边快问',
+                                    style: TextStyle(fontSize: 12)),
+                                onPressed: () {
+                                  Navigator.of(context).pop();
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) =>
+                                          SideAskScreen(chatController: chat),
+                                    ),
+                                  );
+                                },
+                              ),
+                              ActionChip(
+                                avatar:
+                                    const Icon(Icons.timeline_rounded, size: 16),
+                                label: const Text('时间线',
+                                    style: TextStyle(fontSize: 12)),
+                                onPressed: () {
+                                  Navigator.of(context).pop();
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) =>
+                                          TimelineScreen(chatController: chat),
+                                    ),
+                                  );
+                                },
+                              ),
+                              ActionChip(
+                                avatar:
+                                    const Icon(Icons.terminal_rounded, size: 16),
+                                label: const Text('远端终端',
+                                    style: TextStyle(fontSize: 12)),
+                                onPressed: () {
+                                  Navigator.of(context).pop();
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) =>
+                                          RemoteTerminalAndSshScreen(
+                                        chatController: chat,
+                                        initialTab: 0,
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                              ActionChip(
+                                avatar: const Icon(Icons.lan_outlined, size: 16),
+                                label: const Text('SSH',
+                                    style: TextStyle(fontSize: 12)),
+                                onPressed: () {
+                                  Navigator.of(context).pop();
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) =>
+                                          RemoteTerminalAndSshScreen(
+                                        chatController: chat,
+                                        initialTab: 1,
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                              ActionChip(
+                                avatar: const Icon(
+                                    Icons.account_balance_wallet_outlined,
+                                    size: 16),
+                                label: const Text('配额',
+                                    style: TextStyle(fontSize: 12)),
+                                onPressed: () {
+                                  Navigator.of(context).pop();
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) => QuotaMonitorScreen(
+                                          chatController: chat),
+                                    ),
+                                  );
+                                },
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+
                   // Session Operations
                   Card(
                     child: Column(
                       children: [
+                        ListTile(
+                          dense: true,
+                          leading:
+                              const Icon(Icons.checklist_rounded, size: 19),
+                          title: Text('任务计划 (${chat.sessionTasks.length})'),
+                          onTap: () {
+                            Navigator.of(context).pop();
+                            showSessionTasksSheet(context, chat);
+                          },
+                        ),
+                        const Divider(height: 1),
+                        ListTile(
+                          dense: true,
+                          leading: const Icon(Icons.download_outlined, size: 19),
+                          title: const Text('导出 Markdown 到剪贴板'),
+                          onTap: () {
+                            final md = chat.exportActiveSessionMarkdown();
+                            Clipboard.setData(ClipboardData(text: md));
+                            Navigator.of(context).pop();
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('已复制 Markdown 导出内容')),
+                            );
+                          },
+                        ),
+                        const Divider(height: 1),
                         ListTile(
                           dense: true,
                           leading: const Icon(Icons.compress_rounded, size: 19),

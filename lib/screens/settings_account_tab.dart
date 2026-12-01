@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../models/settings_models.dart';
 import '../services/chat_controller.dart';
 import '../services/instance_controller.dart';
 import '../services/settings_controller.dart';
+import '../services/veloce_api_modules_ext.dart';
 import '../theme/app_theme.dart';
 import '../widgets/settings_common.dart';
 
@@ -113,6 +115,86 @@ class _SettingsAccountTabState extends State<SettingsAccountTab> {
     }
   }
 
+  Future<void> _showRegisterDialog() async {
+    final userCtrl = TextEditingController();
+    final emailCtrl = TextEditingController();
+    final passCtrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('注册新账号'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: userCtrl,
+              decoration: const InputDecoration(labelText: '用户名'),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: emailCtrl,
+              keyboardType: TextInputType.emailAddress,
+              decoration: const InputDecoration(labelText: '邮箱'),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: passCtrl,
+              obscureText: true,
+              decoration: const InputDecoration(labelText: '密码'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('注册'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      try {
+        await widget.chatController.api.registerUser(
+          username: userCtrl.text.trim(),
+          email: emailCtrl.text.trim(),
+          password: passCtrl.text,
+        );
+        if (mounted) {
+          showSettingsSnack(context, '注册成功，请登录');
+        }
+      } catch (e) {
+        if (mounted) showSettingsSnack(context, '注册失败: $e');
+      }
+    }
+    userCtrl.dispose();
+    emailCtrl.dispose();
+    passCtrl.dispose();
+  }
+
+  Future<void> _uploadAvatar() async {
+    final picked = await ImagePicker().pickImage(
+      source: ImageSource.gallery,
+      maxWidth: 512,
+      imageQuality: 85,
+    );
+    if (picked == null) return;
+    try {
+      final bytes = await picked.readAsBytes();
+      await widget.chatController.api.uploadUserAvatar(
+        bytes: bytes,
+        filename: picked.name,
+      );
+      await widget.settingsController.refreshProfile();
+      if (mounted) showSettingsSnack(context, '头像已更新');
+    } catch (e) {
+      if (mounted) showSettingsSnack(context, '上传头像失败: $e');
+    }
+  }
+
   Future<void> _saveProfile() async {
     final username = _usernameCtrl.text.trim();
     final email = _emailCtrl.text.trim();
@@ -204,9 +286,18 @@ class _SettingsAccountTabState extends State<SettingsAccountTab> {
                         ctrl.profileError ?? '当前实例开启了账号认证',
                         style: const TextStyle(fontSize: 12.5),
                       ),
-                      trailing: FilledButton(
-                        onPressed: _showLoginDialog,
-                        child: const Text('登录'),
+                      trailing: Wrap(
+                        spacing: 6,
+                        children: [
+                          TextButton(
+                            onPressed: _showRegisterDialog,
+                            child: const Text('注册'),
+                          ),
+                          FilledButton(
+                            onPressed: _showLoginDialog,
+                            child: const Text('登录'),
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -216,7 +307,10 @@ class _SettingsAccountTabState extends State<SettingsAccountTab> {
                     child: Center(child: CircularProgressIndicator()),
                   ),
                 if (profile != null) ...[
-                  _ProfileHero(profile: profile),
+                  _ProfileHero(
+                    profile: profile,
+                    onTapAvatar: _uploadAvatar,
+                  ),
                   const SettingsSectionHeader(title: '基本资料'),
                   Card(
                     child: Padding(
@@ -359,8 +453,9 @@ String _formatDate(String iso) {
 
 class _ProfileHero extends StatelessWidget {
   final UserProfileItem profile;
+  final VoidCallback? onTapAvatar;
 
-  const _ProfileHero({required this.profile});
+  const _ProfileHero({required this.profile, this.onTapAvatar});
 
   @override
   Widget build(BuildContext context) {
@@ -373,23 +468,43 @@ class _ProfileHero extends StatelessWidget {
         padding: const EdgeInsets.all(16),
         child: Row(
           children: [
-            Container(
-              width: 58,
-              height: 58,
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [AppTheme.primarySeed, AppTheme.accentViolet],
-                ),
-                shape: BoxShape.circle,
-              ),
-              alignment: Alignment.center,
-              child: Text(
-                initials,
-                style: const TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.white,
-                ),
+            GestureDetector(
+              onTap: onTapAvatar,
+              child: Stack(
+                children: [
+                  Container(
+                    width: 58,
+                    height: 58,
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [AppTheme.primarySeed, AppTheme.accentViolet],
+                      ),
+                      shape: BoxShape.circle,
+                    ),
+                    alignment: Alignment.center,
+                    child: Text(
+                      initials,
+                      style: const TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                  if (onTapAvatar != null)
+                    Positioned(
+                      right: 0,
+                      bottom: 0,
+                      child: Container(
+                        padding: const EdgeInsets.all(3),
+                        decoration: BoxDecoration(
+                          color: Theme.of(context).colorScheme.surface,
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(Icons.camera_alt_outlined, size: 12),
+                      ),
+                    ),
+                ],
               ),
             ),
             const SizedBox(width: 14),
@@ -471,6 +586,27 @@ class _SettingsSecurityPageState extends State<SettingsSecurityPage> {
   final _confirmCtrl = TextEditingController();
   final _codeCtrl = TextEditingController();
   bool _saving = false;
+  bool _sendingCode = false;
+  List<Map<String, dynamic>> _identities = const [];
+  List<Map<String, dynamic>> _passkeys = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSecurityExtras();
+  }
+
+  Future<void> _loadSecurityExtras() async {
+    final api = widget.settingsController.chatController.api;
+    try {
+      final ids = await api.fetchExternalIdentities();
+      if (mounted) setState(() => _identities = ids);
+    } catch (_) {}
+    try {
+      final pks = await api.fetchPasskeys();
+      if (mounted) setState(() => _passkeys = pks);
+    } catch (_) {}
+  }
 
   @override
   void dispose() {
@@ -479,6 +615,14 @@ class _SettingsSecurityPageState extends State<SettingsSecurityPage> {
     _confirmCtrl.dispose();
     _codeCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _sendEmailCode() async {
+    setState(() => _sendingCode = true);
+    final error = await widget.settingsController.sendPasswordEmailCode();
+    if (!mounted) return;
+    setState(() => _sendingCode = false);
+    showSettingsSnack(context, error ?? '验证码已发送到绑定邮箱');
   }
 
   Future<void> _submit() async {
@@ -559,14 +703,38 @@ class _SettingsSecurityPageState extends State<SettingsSecurityPage> {
                         const InputDecoration(labelText: '确认新密码'),
                   ),
                   const SizedBox(height: 12),
-                  TextField(
-                    controller: _codeCtrl,
-                    keyboardType: TextInputType.number,
-                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                    decoration: const InputDecoration(
-                      labelText: '邮箱验证码（可选）',
-                      hintText: '实例要求邮箱验证时填写',
-                    ),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _codeCtrl,
+                          keyboardType: TextInputType.number,
+                          inputFormatters: [
+                            FilteringTextInputFormatter.digitsOnly
+                          ],
+                          decoration: const InputDecoration(
+                            labelText: '邮箱验证码（可选）',
+                            hintText: '实例要求邮箱验证时填写',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      SizedBox(
+                        height: 54,
+                        child: OutlinedButton(
+                          onPressed: _sendingCode ? null : _sendEmailCode,
+                          child: _sendingCode
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 2),
+                                )
+                              : const Text('发送验证码'),
+                        ),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 16),
                   SizedBox(
@@ -587,6 +755,86 @@ class _SettingsSecurityPageState extends State<SettingsSecurityPage> {
                 ],
               ),
             ),
+          ),
+          const SettingsSectionHeader(title: '外部账号绑定 (Google / OIDC)'),
+          Card(
+            child: _identities.isEmpty
+                ? const ListTile(
+                    dense: true,
+                    title: Text('暂无绑定的外部身份'),
+                    subtitle: Text('若实例启用了 Google / OIDC，可在 Web 端完成授权绑定'),
+                  )
+                : Column(
+                    children: [
+                      for (final id in _identities)
+                        ListTile(
+                          dense: true,
+                          leading: const Icon(Icons.link_rounded, size: 19),
+                          title: Text((id['provider'] ?? 'OIDC').toString()),
+                          subtitle: Text(
+                            (id['email_at_link_time'] ?? id['subject'] ?? '')
+                                .toString(),
+                          ),
+                          trailing: TextButton(
+                            onPressed: () async {
+                              try {
+                                await widget
+                                    .settingsController.chatController.api
+                                    .unbindExternalIdentity(
+                                        id['id'].toString());
+                                await _loadSecurityExtras();
+                                if (context.mounted) {
+                                  showSettingsSnack(context, '已解绑');
+                                }
+                              } catch (e) {
+                                if (context.mounted) {
+                                  showSettingsSnack(context, '解绑失败: $e');
+                                }
+                              }
+                            },
+                            child: const Text('解绑',
+                                style: TextStyle(color: AppTheme.dangerRed)),
+                          ),
+                        ),
+                    ],
+                  ),
+          ),
+          const SettingsSectionHeader(title: 'Passkey (WebAuthn)'),
+          Card(
+            child: _passkeys.isEmpty
+                ? const ListTile(
+                    dense: true,
+                    title: Text('暂无已注册 Passkey'),
+                    subtitle: Text('可在支持的浏览器中注册新的 Passkey'),
+                  )
+                : Column(
+                    children: [
+                      for (final pk in _passkeys)
+                        ListTile(
+                          dense: true,
+                          leading:
+                              const Icon(Icons.fingerprint_rounded, size: 20),
+                          title: Text((pk['name'] ?? 'Passkey').toString()),
+                          subtitle: Text((pk['created_at'] ?? '').toString()),
+                          trailing: IconButton(
+                            icon: const Icon(Icons.delete_outline_rounded,
+                                size: 18, color: AppTheme.dangerRed),
+                            onPressed: () async {
+                              try {
+                                await widget
+                                    .settingsController.chatController.api
+                                    .deletePasskey(pk['id'].toString());
+                                await _loadSecurityExtras();
+                              } catch (e) {
+                                if (context.mounted) {
+                                  showSettingsSnack(context, '删除失败: $e');
+                                }
+                              }
+                            },
+                          ),
+                        ),
+                    ],
+                  ),
           ),
           const SettingsSectionHeader(title: '说明'),
           Card(
