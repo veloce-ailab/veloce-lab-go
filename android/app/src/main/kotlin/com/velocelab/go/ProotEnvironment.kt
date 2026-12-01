@@ -19,7 +19,6 @@ data class BootstrapConfig(
     val repoUrl: String = "https://github.com/veloce-ailab/veloce-lab.git",
     val branch: String = "main",
     val port: Int = 3000,
-    val runMode: String = "dev",
     val bindSdcard: Boolean = false,
     val useProotCompat: Boolean = false,
     val customRootfsUrl: String? = null,
@@ -582,53 +581,50 @@ class ProotEnvironment(private val context: Context) {
         installAppScript.writeText(
             """
             #!/usr/bin/env bash
+            # Install (or reinstall) the Veloce Lab application.
+            #
+            # Nothing is cloned: yumeri.json declares the plugin set, and the
+            # launcher turns that declaration into package.json dependencies, so
+            # yarn installs exactly the published packages it names. The user's
+            # yumeri.json is the input and is never overwritten here, which is
+            # what makes a reinstall safe for the data directory beside it.
             set -euo pipefail
             export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
             export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
-            export COREPACK_NPM_REGISTRY="${npmRegistry}"
-            export YARN_NPM_REGISTRY_SERVER="${npmRegistry}"
+            export COREPACK_NPM_REGISTRY="${'$'}{VELOCE_NPM_REGISTRY:-${npmRegistry}}"
+            export YARN_NPM_REGISTRY_SERVER="${'$'}{VELOCE_NPM_REGISTRY:-${npmRegistry}}"
 
             TARGET="/opt/veloce-lab"
-            REPO_URL="${config.repoUrl}"
-            BRANCH="${config.branch}"
-            PORT="${config.port}"
-            MODE="${config.runMode}"
+            PORT="${'$'}{1:-${config.port}}"
+            KEEP_DATA="${'$'}{2:-1}"
+            UPGRADE="${'$'}{3:-0}"
 
-            if [ -d "${'$'}{TARGET}/.git" ]; then
-              echo "[Veloce Go] Repository already exists, updating..."
-              git -C "${'$'}{TARGET}" fetch --prune origin || true
-              git -C "${'$'}{TARGET}" pull --ff-only origin "${'$'}{BRANCH}" || true
-            else
-              rm -rf "${'$'}{TARGET}"
-              echo "[Veloce Go] Cloning ${'$'}{REPO_URL} (branch: ${'$'}{BRANCH})..."
-              git clone --branch "${'$'}{BRANCH}" --depth 1 "${'$'}{REPO_URL}" "${'$'}{TARGET}"
-            fi
-
+            mkdir -p "${'$'}{TARGET}"
             cd "${'$'}{TARGET}"
 
-            if [ ! -f yumeri.json ] && [ -f scripts/yumeri.json ]; then
-              echo "[Veloce Go] Initializing yumeri.json from scripts/yumeri.json..."
-              cp scripts/yumeri.json yumeri.json
+            if [ "${'$'}{KEEP_DATA}" != "1" ]; then
+              echo "[Veloce Go] WARNING: removing the data directory as requested."
+              rm -rf "${'$'}{TARGET}/data"
+            else
+              echo "[Veloce Go] Keeping ${'$'}{TARGET}/data (database, files, memories)."
             fi
 
-            if [ -f yumeri.json ]; then
-              node -e '
-                const fs = require("fs");
-                const cfg = JSON.parse(fs.readFileSync("yumeri.json", "utf8"));
-                cfg.core = cfg.core || {};
-                cfg.core.port = Number(process.argv[1]);
-                fs.writeFileSync("yumeri.json", JSON.stringify(cfg, null, 2) + "\n");
-              ' "${'$'}{PORT}"
+            # Reinstalling replaces everything that describes the application,
+            # but not the configuration or the data it points at.
+            rm -rf "${'$'}{TARGET}/node_modules" "${'$'}{TARGET}/packages"
+            if [ "${'$'}{UPGRADE}" = "1" ]; then
+              # Dropping the lockfile is what lets `latest` resolve to newer
+              # versions; a plain reinstall keeps it, so it reinstalls exactly
+              # what was working before.
+              echo "[Veloce Go] Upgrading: resolving the newest published versions."
+              rm -f "${'$'}{TARGET}/yarn.lock"
             fi
 
-            echo "[Veloce Go] Preparing Yarn & installing dependencies (this may take a few minutes)..."
+            echo "[Veloce Go] Preparing Yarn..."
             corepack prepare yarn@4.14.1 --activate || true
-            yarn install
 
-            if [ "${'$'}{MODE}" = "prod" ]; then
-              echo "[Veloce Go] Building Veloce Lab packages in dependency order (prod mode)..."
-              /usr/local/bin/veloce-build.sh
-            fi
+            echo "[Veloce Go] Installing declared plugins (this may take a few minutes)..."
+            yarn install
 
             touch "${'$'}{TARGET}/.veloce_deps_ready"
             echo "[Veloce Go] Veloce Lab installation completed!"
@@ -646,9 +642,28 @@ class ProotEnvironment(private val context: Context) {
             export NODE_OPTIONS="${'$'}{NODE_OPTIONS:---max-old-space-size=2048}"
 
             cd /opt/veloce-lab
-            echo "[Veloce Go] Building all workspaces in topological dependency order (yarn workspaces foreach -At run build)..."
-            yarn workspaces foreach -At run build
-            echo "[Veloce Go] Build completed successfully!"
+            # A deployment installs published plugin packages, so there are no
+            # workspaces to build: their compiled output ships inside the
+            # packages themselves. This stays as a validation step instead of a
+            # no-op so a broken tree is reported here rather than at first run.
+            if [ ! -d node_modules ]; then
+              echo "[Veloce Go] No node_modules found; run a reinstall first." >&2
+              exit 1
+            fi
+            echo "[Veloce Go] Verifying installed plugin packages..."
+            node -e '
+              const fs = require("fs");
+              const cfg = JSON.parse(fs.readFileSync("yumeri.json", "utf8"));
+              const missing = Object.keys(cfg.plugins || {})
+                .map((key) => key.replace(/^~/, ""))
+                .filter((name) => !fs.existsSync("node_modules/" + name + "/package.json"));
+              if (missing.length) {
+                console.error("[Veloce Go] Missing plugin packages: " + missing.join(", "));
+                process.exit(1);
+              }
+              console.log("[Veloce Go] All declared plugins are installed.");
+            '
+            echo "[Veloce Go] Verification completed successfully!"
             """.trimIndent() + "\n"
         )
         applyMode(buildScript, 0b111_101_101)
@@ -663,7 +678,6 @@ class ProotEnvironment(private val context: Context) {
             export HOME="/root"
 
             PORT="${'$'}{1:-${config.port}}"
-            MODE="${'$'}{2:-${config.runMode}}"
             TARGET="/opt/veloce-lab"
 
             mkdir -p /root/workspace
@@ -679,12 +693,13 @@ class ProotEnvironment(private val context: Context) {
               ' "${'$'}{PORT}" || true
             fi
 
-            echo "[Veloce Go] Starting Veloce Lab on port ${'$'}{PORT} (mode: ${'$'}{MODE})..."
-            if [ "${'$'}{MODE}" = "prod" ]; then
-              exec yarn start
-            else
-              exec yarn dev
-            fi
+            echo "[Veloce Go] Starting Veloce Lab on port ${'$'}{PORT}..."
+            # Always production. The plugins come from npm and ship compiled, so
+            # there is no TypeScript to compile at runtime: the dev loader would
+            # need @hirarijs/loader, which a published deployment does not have
+            # and does not need.
+            export NODE_ENV=production
+            exec node node_modules/yumeri/bin.js start
             """.trimIndent() + "\n"
         )
         applyMode(startScript, 0b111_101_101)
@@ -697,21 +712,109 @@ class ProotEnvironment(private val context: Context) {
             export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
             export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 
-            cd /opt/veloce-lab
-            echo "[Veloce Go] Fetching latest changes from origin..."
-            git fetch --prune origin
-            git pull --ff-only
-            echo "[Veloce Go] Updating dependencies..."
-            yarn install
-            if [ "${config.runMode}" = "prod" ]; then
-              echo "[Veloce Go] Rebuilding workspaces in dependency order..."
-              /usr/local/bin/veloce-build.sh
-            fi
-            touch /opt/veloce-lab/.veloce_deps_ready
-            echo "[Veloce Go] Update finished!"
+            # There is no checkout to pull: updating means reinstalling the
+            # plugins this deployment declares at their latest published
+            # versions, which is the same operation as a reinstall.
+            echo "[Veloce Go] Reinstalling declared plugins at their latest versions..."
+            exec /usr/local/bin/veloce-install-app.sh "${config.port}" 1 1
             """.trimIndent() + "\n"
         )
         applyMode(updateScript, 0b111_101_101)
+    }
+
+    /**
+     * Materialise the files a manifest-driven install needs: `yumeri.json`
+     * (from the template when absent), `package.json` with the declared plugins
+     * as dependencies, and `.yarnrc.yml`.
+     *
+     * This runs before `yarn install` rather than inside the shell script, so
+     * the plugin set comes from the app's own template and parser instead of
+     * from a checked-out tree that may not exist.
+     *
+     * @param reinstall keep the existing `yumeri.json` and data directory.
+     * @return the plugins that were declared but cannot be installed.
+     */
+    fun prepareDeployment(config: BootstrapConfig): List<String> {
+        veloceDirInRootfs.mkdirs()
+
+        // The existing yumeri.json always wins when it is readable: it is the
+        // user's configuration, and reinstalling exists precisely to preserve
+        // it. The template is only the starting point for a deployment that has
+        // none yet.
+        val existing = YumeriManifest.readFile(yumeriConfigFile)
+        val source = existing?.takeIf { YumeriManifest.isValid(it) } ?: readBundledTemplate()
+        val normalised = YumeriManifest.withPort(source, config.port)
+        YumeriManifest.writeFile(yumeriConfigFile, normalised)
+
+        // Dependencies follow the manifest exactly: reinstalling rebuilds the
+        // whole declared set, and removing a plugin from yumeri.json is what
+        // removes its package. yarn.lock keeps the versions reproducible.
+        val plugins = YumeriManifest.pluginsOf(normalised)
+        YumeriManifest.writeFile(
+            File(veloceDirInRootfs, "package.json"),
+            YumeriManifest.packageJson(plugins)
+        )
+        YumeriManifest.writeFile(File(veloceDirInRootfs, ".yarnrc.yml"), YumeriManifest.yarnRc())
+
+        // `packages/` is where the plugin manager drops packages it installs
+        // itself; it has to exist for those installs to resolve.
+        File(veloceDirInRootfs, "packages").mkdirs()
+
+        val unavailable = YumeriManifest.unavailablePlugins(plugins)
+        if (unavailable.isNotEmpty()) {
+            ProotRuntimeBus.emitLog(
+                "system",
+                "以下插件尚未发布到 npm，已跳过安装: ${unavailable.joinToString(", ")}"
+            )
+        }
+        return unavailable
+    }
+
+    private fun readBundledTemplate(): String {
+        val fromAssets = try {
+            context.assets.open(YumeriManifest.TEMPLATE_ASSET)
+                .bufferedReader()
+                .use { it.readText() }
+        } catch (_: Throwable) {
+            null
+        }
+        if (!fromAssets.isNullOrBlank() && YumeriManifest.isValid(fromAssets)) {
+            return fromAssets
+        }
+        // A build without the asset still has to produce a working deployment,
+        // and `yumeri.json` is what decides the plugin set, not package.json.
+        return """
+            {
+              "core": { "host": "0.0.0.0", "port": ${YumeriManifest.DEFAULT_PORT}, "enableCors": true },
+              "plugins": {
+                "@velocelab/sqlite": { "path": "./data/veloce.db" },
+                "@velocelab/dashboard": {},
+                "@velocelab/settings": {},
+                "@velocelab/user": {}
+              }
+            }
+        """.trimIndent() + "\n"
+    }
+
+    /** Installed version of a package, read from the linked `node_modules` tree. */
+    fun installedPluginVersion(packageName: String): String? {
+        val packageJson = File(veloceDirInRootfs, "node_modules/$packageName/package.json")
+        if (!packageJson.exists()) return null
+        return try {
+            org.json.JSONObject(packageJson.readText()).optString("version").ifBlank { null }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    /** The plugin set the running deployment actually has on disk. */
+    fun installedPlugins(): List<String> {
+        val declared = try {
+            YumeriManifest.pluginsOf(readYumeriConfig())
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        return declared.filter { installedPluginVersion(it) != null }
     }
 
     private fun shellQuote(arg: String): String {

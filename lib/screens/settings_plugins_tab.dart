@@ -3,9 +3,11 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 
 import '../models/settings_models.dart';
+import '../services/instance_controller.dart';
 import '../services/settings_controller.dart';
 import '../theme/app_theme.dart';
 import '../widgets/settings_common.dart';
+import 'settings_plugin_updates_tab.dart';
 
 /// Plugin management, mirroring the web console's `设置 → 插件`.
 ///
@@ -15,7 +17,16 @@ import '../widgets/settings_common.dart';
 class SettingsPluginsTab extends StatefulWidget {
   final SettingsController settingsController;
 
-  const SettingsPluginsTab({super.key, required this.settingsController});
+  /// Supplies the installed versions and the update check. Versions are read
+  /// from the deployment directory on the device, not from the server, so the
+  /// check still works when the backend is down.
+  final InstanceController instanceController;
+
+  const SettingsPluginsTab({
+    super.key,
+    required this.settingsController,
+    required this.instanceController,
+  });
 
   @override
   State<SettingsPluginsTab> createState() => _SettingsPluginsTabState();
@@ -235,6 +246,18 @@ class _SettingsPluginsTabState extends State<SettingsPluginsTab> {
                 tooltip: '安装插件',
                 onPressed: _showInstallSheet,
                 icon: const Icon(Icons.add_circle_outline_rounded),
+              ),
+              IconButton(
+                tooltip: '检查插件更新',
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => SettingsPluginUpdatesPage(
+                      settingsController: widget.settingsController,
+                      instanceController: widget.instanceController,
+                    ),
+                  ),
+                ),
+                icon: const Icon(Icons.system_update_alt_rounded),
               ),
               IconButton(
                 tooltip: '刷新插件列表',

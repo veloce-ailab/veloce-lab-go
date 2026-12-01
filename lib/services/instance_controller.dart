@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/instance_state.dart';
+import '../models/settings_models.dart';
 import 'proot_channel.dart';
 
 class InstanceController extends ChangeNotifier {
@@ -24,6 +25,8 @@ class InstanceController extends ChangeNotifier {
   bool _httpHealthy = false;
   bool _isUpdating = false;
   bool _isBuilding = false;
+  bool _isReinstalling = false;
+  bool _isCheckingUpdates = false;
   bool _isExecutingCommand = false;
   DateTime? _serverStartedAt;
 
@@ -45,6 +48,8 @@ class InstanceController extends ChangeNotifier {
   bool get httpHealthy => _httpHealthy;
   bool get isUpdating => _isUpdating;
   bool get isBuilding => _isBuilding;
+  bool get isReinstalling => _isReinstalling;
+  bool get isCheckingUpdates => _isCheckingUpdates;
   bool get isExecutingCommand => _isExecutingCommand;
   bool get isSupportedPlatform => _channel.isSupportedPlatform;
   bool get isRemoteMode => _config.isRemoteMode;
@@ -227,14 +232,13 @@ class InstanceController extends ChangeNotifier {
     _httpHealthy = false;
     _serverStatus = ServerStatus.starting;
     _appendSystemLog(
-      '正在启动 Veloce Lab (端口: ${_config.port}, 模式: ${_config.runMode})...',
+      '正在启动 Veloce Lab (端口: ${_config.port})...',
     );
     notifyListeners();
 
     try {
       await _channel.startServer(
         port: _config.port,
-        mode: _config.runMode,
         bindSdcard: _config.bindSdcard,
         useProotCompat: _config.useProotCompat,
       );
@@ -329,6 +333,89 @@ class InstanceController extends ChangeNotifier {
       return false;
     } finally {
       _isBuilding = false;
+      notifyListeners();
+    }
+  }
+
+  /// Reinstalls the Veloce Lab application from the plugin manifest.
+  ///
+  /// [keepData] is the whole point of this entry point: the database, uploaded
+  /// files and memories live under `/opt/veloce-lab/data`, and a reinstall that
+  /// kept them is how a broken application is repaired without losing anything.
+  Future<bool> reinstallVeloceLab({bool keepData = true}) async {
+    if (_isReinstalling) return false;
+    _isReinstalling = true;
+    _appendSystemLog(
+      keepData
+          ? '开始重装 Veloce Lab 本体（保留 data 目录）...'
+          : '开始重装 Veloce Lab 本体（将清空 data 目录）...',
+    );
+    notifyListeners();
+    try {
+      // The service stops asynchronously, and replacing node_modules while the
+      // node process is still exiting leaves it running against deleted files.
+      // Waiting for the process to actually disappear makes the reinstall
+      // deterministic instead of a race with shutdown.
+      if (!await _awaitServerStopped()) {
+        _appendSystemLog('服务端未能在预期时间内停止，重装已取消');
+        return false;
+      }
+      final res = await _channel.reinstallVeloce(
+        port: _config.port,
+        bindSdcard: _config.bindSdcard,
+        useProotCompat: _config.useProotCompat,
+        keepData: keepData,
+      );
+      await refreshStatus();
+      return res.exitCode == 0;
+    } catch (e) {
+      _appendSystemLog('重装失败: $e');
+      return false;
+    } finally {
+      _isReinstalling = false;
+      notifyListeners();
+    }
+  }
+
+  /// Polls the native side until the server process is gone. Returns false if
+  /// it is still running after [timeout], so the caller can back out instead of
+  /// swapping files underneath a live process.
+  Future<bool> _awaitServerStopped({
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    final deadline = DateTime.now().add(timeout);
+    while (DateTime.now().isBefore(deadline)) {
+      try {
+        final snapshot = await _channel.getEnvironmentStatus();
+        if (!snapshot.serverRunning) {
+          _snapshot = snapshot;
+          return true;
+        }
+      } catch (_) {}
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+    }
+    return false;
+  }
+
+  /// Reads the published versions of [plugins], or of everything this
+  /// deployment declares when the list is empty.
+  Future<List<PluginUpdateInfo>> checkPluginUpdates({
+    List<String> plugins = const [],
+  }) async {
+    if (!_channel.isSupportedPlatform) return const [];
+    _isCheckingUpdates = true;
+    notifyListeners();
+    try {
+      final raw = await _channel.checkPluginUpdates(plugins: plugins);
+      return raw
+          .map((json) => PluginUpdateInfo.fromJson(json))
+          .where((item) => item.name.isNotEmpty)
+          .toList();
+    } catch (e) {
+      _appendSystemLog('检查插件更新失败: $e');
+      return const [];
+    } finally {
+      _isCheckingUpdates = false;
       notifyListeners();
     }
   }
@@ -495,11 +582,7 @@ class InstanceController extends ChangeNotifier {
       remoteUrl: prefs.getString('remoteUrl') ?? '',
       remoteApiToken: prefs.getString('remoteApiToken') ?? '',
       useChinaMirror: prefs.getBool('useChinaMirror') ?? true,
-      repoUrl: prefs.getString('repoUrl') ??
-          'https://github.com/veloce-ailab/veloce-lab.git',
-      branch: prefs.getString('branch') ?? 'main',
       port: prefs.getInt('port') ?? 3000,
-      runMode: prefs.getString('runMode') ?? 'dev',
       autoStart: prefs.getBool('autoStart') ?? true,
       autoOpenWorkspace: prefs.getBool('autoOpenWorkspace') ?? true,
       bindSdcard: prefs.getBool('bindSdcard') ?? false,
@@ -514,10 +597,7 @@ class InstanceController extends ChangeNotifier {
     await prefs.setString('remoteUrl', c.remoteUrl);
     await prefs.setString('remoteApiToken', c.remoteApiToken);
     await prefs.setBool('useChinaMirror', c.useChinaMirror);
-    await prefs.setString('repoUrl', c.repoUrl);
-    await prefs.setString('branch', c.branch);
     await prefs.setInt('port', c.port);
-    await prefs.setString('runMode', c.runMode);
     await prefs.setBool('autoStart', c.autoStart);
     await prefs.setBool('autoOpenWorkspace', c.autoOpenWorkspace);
     await prefs.setBool('bindSdcard', c.bindSdcard);

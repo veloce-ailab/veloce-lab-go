@@ -19,30 +19,21 @@ class SetupScreen extends StatefulWidget {
 }
 
 class _SetupScreenState extends State<SetupScreen> {
-  late final TextEditingController _repoCtrl;
-  late final TextEditingController _branchCtrl;
   late final TextEditingController _portCtrl;
   final ScrollController _logScroll = ScrollController();
 
   bool _useChinaMirror = true;
-  String _runMode = 'dev';
-  bool _showAdvanced = false;
 
   @override
   void initState() {
     super.initState();
     final cfg = widget.controller.config;
-    _repoCtrl = TextEditingController(text: cfg.repoUrl);
-    _branchCtrl = TextEditingController(text: cfg.branch);
     _portCtrl = TextEditingController(text: cfg.port.toString());
     _useChinaMirror = cfg.useChinaMirror;
-    _runMode = cfg.runMode;
   }
 
   @override
   void dispose() {
-    _repoCtrl.dispose();
-    _branchCtrl.dispose();
     _portCtrl.dispose();
     _logScroll.dispose();
     super.dispose();
@@ -145,13 +136,7 @@ class _SetupScreenState extends State<SetupScreen> {
     await widget.controller.updateConfig(
       widget.controller.config.copyWith(
         useChinaMirror: _useChinaMirror,
-        repoUrl: _repoCtrl.text.trim().isEmpty
-            ? 'https://github.com/veloce-ailab/veloce-lab.git'
-            : _repoCtrl.text.trim(),
-        branch:
-            _branchCtrl.text.trim().isEmpty ? 'main' : _branchCtrl.text.trim(),
         port: port.clamp(1024, 65535),
-        runMode: _runMode,
       ),
     );
 
@@ -313,74 +298,29 @@ class _SetupScreenState extends State<SetupScreen> {
                               : (v) => setState(() => _useChinaMirror = v),
                         ),
                         const SizedBox(height: 8),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: TextField(
-                                controller: _portCtrl,
-                                enabled: !isRunning,
-                                keyboardType: TextInputType.number,
-                                decoration: const InputDecoration(
-                                  labelText: '本地监听端口',
-                                  hintText: '3000',
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: DropdownButtonFormField<String>(
-                                initialValue: _runMode,
-                                decoration: const InputDecoration(
-                                  labelText: '运行模式',
-                                ),
-                                items: const [
-                                  DropdownMenuItem(
-                                    value: 'dev',
-                                    child: Text('Dev (免构建，推荐)'),
-                                  ),
-                                  DropdownMenuItem(
-                                    value: 'prod',
-                                    child: Text('Prod (按依赖顺序构建)'),
-                                  ),
-                                ],
-                                onChanged: isRunning
-                                    ? null
-                                    : (v) {
-                                        if (v != null) {
-                                          setState(() => _runMode = v);
-                                        }
-                                      },
-                              ),
-                            ),
-                          ],
+                        TextField(
+                          controller: _portCtrl,
+                          enabled: !isRunning,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: '本地监听端口',
+                            hintText: '3000',
+                          ),
                         ),
                         const SizedBox(height: 8),
-                        TextButton.icon(
-                          onPressed: () =>
-                              setState(() => _showAdvanced = !_showAdvanced),
-                          icon: Icon(_showAdvanced
-                              ? Icons.expand_less
-                              : Icons.expand_more),
-                          label: const Text('高级仓库选项'),
+                        // No repository and no mode: the plugin set comes from
+                        // yumeri.json, and a published deployment only ever
+                        // starts production. Advanced plugin selection happens
+                        // after install, in「设置 → 插件管理」.
+                        Text(
+                          '安装内容由 yumeri.json 中的插件清单决定，安装完成后可在'
+                          '「设置 → 插件管理」启用、禁用或新增插件。',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            height: 1.55,
+                            color: Colors.white.withValues(alpha: 0.5),
+                          ),
                         ),
-                        if (_showAdvanced) ...[
-                          const SizedBox(height: 8),
-                          TextField(
-                            controller: _repoCtrl,
-                            enabled: !isRunning,
-                            decoration: const InputDecoration(
-                              labelText: 'Veloce Lab Git 仓库地址',
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          TextField(
-                            controller: _branchCtrl,
-                            enabled: !isRunning,
-                            decoration: const InputDecoration(
-                              labelText: '分支 (Branch)',
-                            ),
-                          ),
-                        ],
                       ],
                     ),
                   ),

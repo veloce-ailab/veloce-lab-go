@@ -150,7 +150,6 @@ class MainActivity : FlutterActivity() {
                         "serverRunning" to ProotRuntimeBus.isRunning,
                         "serverPid" to ProotRuntimeBus.currentPid,
                         "serverPort" to ProotRuntimeBus.currentPort,
-                        "serverMode" to ProotRuntimeBus.currentMode,
                         "serverUptimeMs" to ProotRuntimeBus.uptimeMs(),
                         "nativeLibDir" to env.nativeLibDir.absolutePath,
                         "rootfsDir" to env.rootfsDir.absolutePath,
@@ -168,7 +167,6 @@ class MainActivity : FlutterActivity() {
                         ?: "https://github.com/veloce-ailab/veloce-lab.git",
                     branch = call.argument<String>("branch") ?: "main",
                     port = call.argument<Int>("port") ?: 3000,
-                    runMode = call.argument<String>("runMode") ?: "dev",
                     bindSdcard = call.argument<Boolean>("bindSdcard") ?: false,
                     useProotCompat = call.argument<Boolean>("useProotCompat") ?: false,
                     customRootfsUrl = call.argument<String>("customRootfsUrl")
@@ -178,10 +176,9 @@ class MainActivity : FlutterActivity() {
 
             "startServer" -> {
                 val port = call.argument<Int>("port") ?: 3000
-                val mode = call.argument<String>("mode") ?: "dev"
                 val bindSdcard = call.argument<Boolean>("bindSdcard") ?: false
                 val useProotCompat = call.argument<Boolean>("useProotCompat") ?: false
-                startProotService(port, mode, bindSdcard, useProotCompat)
+                startProotService(port, bindSdcard, useProotCompat)
                 result.success(true)
             }
 
@@ -226,6 +223,79 @@ class MainActivity : FlutterActivity() {
                     keepAliveTitle = "Veloce Lab Go · 正在构建",
                     keepAliveContent = "正在按依赖顺序构建 Veloce Lab 工作区..."
                 )
+            }
+
+            "reinstallVeloce" -> {
+                // The caller stops the server before asking for this, and waits
+                // for the stop to land: stopping again here would race the
+                // installer against a process that is still shutting down.
+                val bindSdcard = call.argument<Boolean>("bindSdcard") ?: false
+                val useProotCompat = call.argument<Boolean>("useProotCompat") ?: false
+                val keepData = call.argument<Boolean>("keepData") ?: true
+                val env = ProotEnvironment(applicationContext)
+                val cfg = BootstrapConfig(
+                    port = call.argument<Int>("port") ?: 3000,
+                    bindSdcard = bindSdcard,
+                    useProotCompat = useProotCompat
+                )
+                env.writeHelperScripts(cfg)
+                // Rewriting the deployment files is what makes a reinstall pick
+                // up plugins edited in yumeri.json, while keepData leaves the
+                // database and file storage untouched.
+                val skipped = env.prepareDeployment(cfg)
+                ProotRuntimeBus.emitLog(
+                    "system",
+                    if (keepData) {
+                        "开始重装 Veloce Lab 本体（保留 data 目录）..."
+                    } else {
+                        "开始重装 Veloce Lab 本体（将清空 data 目录）..."
+                    }
+                )
+                if (skipped.isNotEmpty()) {
+                    ProotRuntimeBus.emitLog(
+                        "system",
+                        "已跳过尚未发布的插件: ${skipped.joinToString(", ")}"
+                    )
+                }
+                execInProot(
+                    command = "/usr/local/bin/veloce-install-app.sh " +
+                        "${cfg.port} ${if (keepData) 1 else 0} 0",
+                    workDir = "/opt/veloce-lab",
+                    bindSdcard = bindSdcard,
+                    useProotCompat = useProotCompat,
+                    result = result,
+                    keepAliveTitle = "Veloce Lab Go · 正在重装",
+                    keepAliveContent = if (keepData) {
+                        "正在重装本体并保留 data 目录..."
+                    } else {
+                        "正在重装本体并清空 data 目录..."
+                    }
+                )
+            }
+
+            "checkPluginUpdates" -> {
+                val names = call.argument<List<String>>("plugins") ?: emptyList()
+                val registry = call.argument<String>("registry")
+                val env = ProotEnvironment(applicationContext)
+                // Fall back to what this deployment declares, so the check also
+                // works when the caller only wants "whatever is installed".
+                val targets = if (names.isEmpty()) {
+                    try {
+                        YumeriManifest.pluginsOf(env.readYumeriConfig())
+                    } catch (_: Throwable) {
+                        emptyList()
+                    }
+                } else {
+                    names
+                }
+                workerExecutor.execute {
+                    val results = PluginUpdateChecker.check(
+                        plugins = targets,
+                        installedVersion = { env.installedPluginVersion(it) },
+                        registry = registry
+                    )
+                    mainHandler.post { result.success(results) }
+                }
             }
 
             "requestIgnoreBatteryOptimizations" -> {
@@ -346,14 +416,12 @@ class MainActivity : FlutterActivity() {
 
     private fun startProotService(
         port: Int,
-        mode: String,
         bindSdcard: Boolean,
         useProotCompat: Boolean
     ) {
         val intent = Intent(this, ProotForegroundService::class.java).apply {
             action = ProotForegroundService.ACTION_START
             putExtra(ProotForegroundService.EXTRA_PORT, port)
-            putExtra(ProotForegroundService.EXTRA_MODE, mode)
             putExtra(ProotForegroundService.EXTRA_BIND_SDCARD, bindSdcard)
             putExtra(ProotForegroundService.EXTRA_USE_PROOT_COMPAT, useProotCompat)
         }
@@ -494,11 +562,26 @@ class MainActivity : FlutterActivity() {
                     ProotRuntimeBus.emitLog("system", "检测到已安装 Node.js，跳过运行时安装")
                 }
 
-                // Step 3: Clone veloce-ailab/veloce-lab & yarn install
-                emitSetupProgress("installingDeps", 75, "正在拉取 veloce-ailab/veloce-lab 并安装依赖...")
+                // Step 3: write the manifest-driven deployment and install the
+                // declared plugin packages. Nothing is cloned: yumeri.json is
+                // the input, so the installed set is exactly what it declares.
+                emitSetupProgress("installingDeps", 75, "正在按 yumeri.json 安装 Veloce Lab 插件...")
+                val skipped = env.prepareDeployment(config)
+                if (skipped.isNotEmpty()) {
+                    ProotRuntimeBus.emitLog(
+                        "system",
+                        "已跳过尚未发布的插件: ${skipped.joinToString(", ")}"
+                    )
+                }
                 val appCode = runProotCommandSync(
                     env = env,
-                    command = listOf("/bin/bash", "/usr/local/bin/veloce-install-app.sh"),
+                    command = listOf(
+                        "/bin/bash",
+                        "/usr/local/bin/veloce-install-app.sh",
+                        config.port.toString(),
+                        "1",
+                        "0"
+                    ),
                     workDir = "/root",
                     bindSdcard = config.bindSdcard,
                     useProotCompat = config.useProotCompat

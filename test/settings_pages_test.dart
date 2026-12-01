@@ -69,7 +69,10 @@ void main() {
       final harness = _Harness()..api.pluginsPayload = pluginsPayload;
 
       await tester.pumpWidget(harness.wrap(
-        SettingsPluginsTab(settingsController: harness.settings),
+        SettingsPluginsTab(
+          settingsController: harness.settings,
+          instanceController: harness.instance,
+        ),
       ));
       await tester.pumpAndSettle();
 
@@ -144,7 +147,10 @@ void main() {
       final harness = _Harness()..api.pluginsPayload = pluginsPayload;
 
       await tester.pumpWidget(harness.wrap(
-        SettingsPluginsTab(settingsController: harness.settings),
+        SettingsPluginsTab(
+          settingsController: harness.settings,
+          instanceController: harness.instance,
+        ),
       ));
       await tester.pumpAndSettle();
 
@@ -180,7 +186,10 @@ void main() {
       final harness = _Harness()..api.pluginsPayload = pluginsPayload;
 
       await tester.pumpWidget(harness.wrap(
-        SettingsPluginsTab(settingsController: harness.settings),
+        SettingsPluginsTab(
+          settingsController: harness.settings,
+          instanceController: harness.instance,
+        ),
       ));
       await tester.pumpAndSettle();
 
@@ -333,4 +342,12 @@ class _Harness {
 class _FakeInstanceController extends InstanceController {
   @override
   bool get httpHealthy => true;
+
+  /// The update check talks to the platform channel, which does not exist in a
+  /// widget test; an empty result keeps the page's own empty state exercised.
+  @override
+  Future<List<PluginUpdateInfo>> checkPluginUpdates({
+    List<String> plugins = const [],
+  }) async =>
+      const [];
 }

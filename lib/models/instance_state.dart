@@ -44,10 +44,7 @@ class AppConfig {
   final String remoteUrl;
   final String remoteApiToken;
   final bool useChinaMirror;
-  final String repoUrl;
-  final String branch;
   final int port;
-  final String runMode; // 'dev' | 'prod'
   final bool autoStart;
   final bool autoOpenWorkspace;
   final bool bindSdcard;
@@ -59,10 +56,7 @@ class AppConfig {
     this.remoteUrl = '',
     this.remoteApiToken = '',
     this.useChinaMirror = true,
-    this.repoUrl = 'https://github.com/veloce-ailab/veloce-lab.git',
-    this.branch = 'main',
     this.port = 3000,
-    this.runMode = 'dev',
     this.autoStart = true,
     this.autoOpenWorkspace = true,
     this.bindSdcard = false,
@@ -96,10 +90,7 @@ class AppConfig {
     String? remoteUrl,
     String? remoteApiToken,
     bool? useChinaMirror,
-    String? repoUrl,
-    String? branch,
     int? port,
-    String? runMode,
     bool? autoStart,
     bool? autoOpenWorkspace,
     bool? bindSdcard,
@@ -111,10 +102,7 @@ class AppConfig {
       remoteUrl: remoteUrl ?? this.remoteUrl,
       remoteApiToken: remoteApiToken ?? this.remoteApiToken,
       useChinaMirror: useChinaMirror ?? this.useChinaMirror,
-      repoUrl: repoUrl ?? this.repoUrl,
-      branch: branch ?? this.branch,
       port: port ?? this.port,
-      runMode: runMode ?? this.runMode,
       autoStart: autoStart ?? this.autoStart,
       autoOpenWorkspace: autoOpenWorkspace ?? this.autoOpenWorkspace,
       bindSdcard: bindSdcard ?? this.bindSdcard,
@@ -125,10 +113,7 @@ class AppConfig {
 
   Map<String, dynamic> toBootstrapArgs() => {
         'useChinaMirror': useChinaMirror,
-        'repoUrl': repoUrl,
-        'branch': branch,
         'port': port,
-        'runMode': runMode,
         'bindSdcard': bindSdcard,
         'useProotCompat': useProotCompat,
         if (customRootfsUrl.isNotEmpty) 'customRootfsUrl': customRootfsUrl,

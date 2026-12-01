@@ -39,7 +39,6 @@ object ProotRuntimeBus {
     @Volatile var isTaskKeepAliveActive: Boolean = false
     @Volatile var currentPid: Long = -1L
     @Volatile var currentPort: Int = 3000
-    @Volatile var currentMode: String = "dev"
     @Volatile var currentEngine: String = "tawcroot"
     @Volatile var startedAtMs: Long = 0L
 
@@ -91,7 +90,6 @@ class ProotForegroundService : Service() {
         const val ACTION_TASK_UPDATE = "com.velocelab.go.ACTION_TASK_UPDATE"
         const val ACTION_TASK_STOP = "com.velocelab.go.ACTION_TASK_STOP"
         const val EXTRA_PORT = "port"
-        const val EXTRA_MODE = "mode"
         const val EXTRA_BIND_SDCARD = "bind_sdcard"
         const val EXTRA_USE_PROOT_COMPAT = "use_proot_compat"
         const val EXTRA_TITLE = "title"
@@ -166,7 +164,6 @@ class ProotForegroundService : Service() {
 
             ACTION_START, null -> {
                 val port = intent?.getIntExtra(EXTRA_PORT, 3000) ?: 3000
-                val mode = intent?.getStringExtra(EXTRA_MODE) ?: "dev"
                 val bindSdcard = intent?.getBooleanExtra(EXTRA_BIND_SDCARD, false) ?: false
                 val useProotCompat = intent?.getBooleanExtra(EXTRA_USE_PROOT_COMPAT, false) ?: false
 
@@ -177,7 +174,7 @@ class ProotForegroundService : Service() {
                         showStopAction = true
                     )
                 )
-                startServerProcess(port, mode, bindSdcard, useProotCompat)
+                startServerProcess(port, bindSdcard, useProotCompat)
                 return START_STICKY
             }
         }
@@ -186,7 +183,6 @@ class ProotForegroundService : Service() {
 
     private fun startServerProcess(
         port: Int,
-        mode: String,
         bindSdcard: Boolean,
         useProotCompat: Boolean
     ) {
@@ -204,21 +200,19 @@ class ProotForegroundService : Service() {
                 val engine = env.resolveEngine(useProotCompat)
                 val engineLabel = if (engine == "tawcroot") "tawcroot" else "PRoot (兼容模式)"
                 ProotRuntimeBus.currentPort = port
-                ProotRuntimeBus.currentMode = mode
                 ProotRuntimeBus.currentEngine = engine
                 ProotRuntimeBus.emitState(
                     mapOf(
                         "type" to "server",
                         "status" to "starting",
                         "port" to port,
-                        "mode" to mode,
                         "engine" to engine,
                         "message" to "正在使用 $engineLabel 启动 Veloce Lab..."
                     )
                 )
 
                 val pb = env.buildProotProcessBuilder(
-                    command = listOf("/usr/local/bin/veloce-start.sh", port.toString(), mode),
+                    command = listOf("/usr/local/bin/veloce-start.sh", port.toString()),
                     workDir = "/opt/veloce-lab",
                     bindSdcard = bindSdcard,
                     useProotCompat = useProotCompat
@@ -233,7 +227,7 @@ class ProotForegroundService : Service() {
 
                 startNotificationTicker()
                 updateRunningNotification()
-                ProotRuntimeBus.emitLog("system", "容器服务进程已启动 (引擎: $engineLabel, PID: $pid, 端口: $port, 模式: $mode)")
+                ProotRuntimeBus.emitLog("system", "容器服务进程已启动 (引擎: $engineLabel, PID: $pid, 端口: $port)")
                 ProotRuntimeBus.emitState(
                     mapOf(
                         "type" to "server",
@@ -241,7 +235,6 @@ class ProotForegroundService : Service() {
                         "running" to true,
                         "pid" to pid,
                         "port" to port,
-                        "mode" to mode,
                         "engine" to engine,
                         "uptimeMs" to 0L
                     )
@@ -388,7 +381,7 @@ class ProotForegroundService : Service() {
         val uptimeText = if (h > 0) "${h}h ${m}m" else "${m}m"
         updateNotification(
             title = "Veloce Lab 运行中 · ${ProotRuntimeBus.currentEngine}",
-            content = "127.0.0.1:${ProotRuntimeBus.currentPort} · ${ProotRuntimeBus.currentMode.uppercase()} · 已运行 $uptimeText",
+            content = "127.0.0.1:${ProotRuntimeBus.currentPort} · 已运行 $uptimeText",
             showStopAction = true
         )
     }

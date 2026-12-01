@@ -416,3 +416,45 @@ class ServerInfoItem {
     );
   }
 }
+/// One line of the plugin-update report. Mirrors what the Android side returns
+/// from `PluginUpdateChecker`, which reads the registry directly so the check
+/// still works when the backend itself is broken.
+class PluginUpdateInfo {
+  final String name;
+  final String currentVersion;
+  final String availableVersion;
+  final List<String> versions;
+  final bool registryAvailable;
+  final bool packageFound;
+  final String? fixedVersion;
+  final bool hasUpdate;
+
+  const PluginUpdateInfo({
+    required this.name,
+    this.currentVersion = '',
+    this.availableVersion = '',
+    this.versions = const [],
+    this.registryAvailable = false,
+    this.packageFound = false,
+    this.fixedVersion,
+    this.hasUpdate = false,
+  });
+
+  String get displayName => name.replaceFirst('@velocelab/', '');
+
+  factory PluginUpdateInfo.fromJson(Map<String, dynamic> json) {
+    final rawVersions = json['versions'];
+    return PluginUpdateInfo(
+      name: (json['name'] ?? '').toString(),
+      currentVersion: (json['currentVersion'] ?? '').toString(),
+      availableVersion: (json['availableVersion'] ?? '').toString(),
+      versions: rawVersions is List
+          ? rawVersions.map((e) => e.toString()).toList()
+          : const [],
+      registryAvailable: json['registryAvailable'] == true,
+      packageFound: json['packageFound'] == true,
+      fixedVersion: json['fixedVersion']?.toString(),
+      hasUpdate: json['hasUpdate'] == true,
+    );
+  }
+}

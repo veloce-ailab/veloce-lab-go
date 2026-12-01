@@ -186,7 +186,6 @@ class _SettingsAboutTabState extends State<SettingsAboutTab> {
             _row('当前实例地址', instance.serverUrl),
             _row('连接模式', instance.isRemoteMode ? '远程实例' : '本地 PRoot',
                 mono: false),
-            _row('运行模式', config.runMode.toUpperCase()),
             _row('监听端口', '${config.port}'),
           ],
         ),
@@ -209,8 +208,6 @@ class _SettingsAboutTabState extends State<SettingsAboutTab> {
         _sectionCard(
           title: '源码',
           children: [
-            _row('仓库地址', config.repoUrl),
-            _row('分支', config.branch),
           ],
         ),
         _sectionCard(

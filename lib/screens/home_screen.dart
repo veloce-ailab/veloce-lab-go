@@ -167,7 +167,7 @@ class HomeScreen extends StatelessWidget {
                             : '--',
                         sub: isRunning && snapshot.serverPid > 0
                             ? 'PID ${snapshot.serverPid}'
-                            : '模式: ${controller.config.runMode}',
+                            : '服务未运行',
                         accent: AppTheme.accentViolet,
                       ),
                     ),
@@ -438,7 +438,7 @@ class _InstanceStatusCard extends StatelessWidget {
                     borderRadius: BorderRadius.circular(20),
                   ),
                   child: Text(
-                    controller.config.runMode.toUpperCase(),
+                    'PROD',
                     style: TextStyle(
                       fontSize: 11.5,
                       fontWeight: FontWeight.w600,

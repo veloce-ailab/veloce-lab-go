@@ -220,7 +220,7 @@ class SettingsScreen extends StatelessWidget {
                       iconColor: AppTheme.successGreen,
                       title: '容器环境与构建',
                       subtitle:
-                          '引擎: ${cfg.useProotCompat || !snap.tawcrootBinaryReady ? "PRoot 兼容模式" : "tawcroot"} · 模式: ${cfg.runMode.toUpperCase()}',
+                          '引擎: ${cfg.useProotCompat || !snap.tawcrootBinaryReady ? "PRoot 兼容模式" : "tawcroot"} · 生产模式',
                       onTap: () => _push(
                         context,
                         _ProotEnvSettingsPage(
@@ -265,6 +265,7 @@ class SettingsScreen extends StatelessWidget {
                         context,
                         SettingsPluginsTab(
                           settingsController: settingsController,
+                          instanceController: controller,
                         ),
                       ),
                     ),
@@ -768,23 +769,17 @@ class _ProotEnvSettingsPage extends StatefulWidget {
 
 class _ProotEnvSettingsPageState extends State<_ProotEnvSettingsPage> {
   late final TextEditingController _portCtrl;
-  late final TextEditingController _repoCtrl;
-  late final TextEditingController _branchCtrl;
 
   @override
   void initState() {
     super.initState();
     final cfg = widget.controller.config;
     _portCtrl = TextEditingController(text: cfg.port.toString());
-    _repoCtrl = TextEditingController(text: cfg.repoUrl);
-    _branchCtrl = TextEditingController(text: cfg.branch);
   }
 
   @override
   void dispose() {
     _portCtrl.dispose();
-    _repoCtrl.dispose();
-    _branchCtrl.dispose();
     super.dispose();
   }
 
@@ -793,11 +788,6 @@ class _ProotEnvSettingsPageState extends State<_ProotEnvSettingsPage> {
     await widget.controller.updateConfig(
       widget.controller.config.copyWith(
         port: port.clamp(1024, 65535),
-        repoUrl: _repoCtrl.text.trim().isEmpty
-            ? 'https://github.com/veloce-ailab/veloce-lab.git'
-            : _repoCtrl.text.trim(),
-        branch:
-            _branchCtrl.text.trim().isEmpty ? 'main' : _branchCtrl.text.trim(),
       ),
     );
     if (mounted) {
@@ -903,6 +893,52 @@ class _ProotEnvSettingsPageState extends State<_ProotEnvSettingsPage> {
       },
     );
     editorCtrl.dispose();
+  }
+
+  Future<void> _confirmReinstall({required bool keepData}) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(keepData ? '重装 Veloce Lab 本体？' : '重装并清空数据？'),
+        content: Text(
+          keepData
+              ? '将按 yumeri.json 重新安装全部插件并重建 node_modules，'
+                  '数据库、上传文件与记忆都会保留。服务端会先停止，完成后需要重新启动。'
+              : '将按 yumeri.json 重新安装全部插件，并删除 /opt/veloce-lab/data'
+                  '（SQLite 数据库、上传文件、记忆）。此操作不可撤销。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            style: keepData
+                ? null
+                : FilledButton.styleFrom(backgroundColor: AppTheme.dangerRed),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(keepData ? '开始重装' : '重装并清空'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    await widget.controller.stopServer();
+    final ok = await widget.controller.reinstallVeloceLab(keepData: keepData);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(ok ? '重装完成，正在重启服务端...' : '重装失败，请前往终端查看日志'),
+        action: SnackBarAction(
+          label: '看日志',
+          onPressed: widget.onOpenTerminal,
+        ),
+      ),
+    );
+    if (ok) {
+      await widget.controller.startServer();
+    }
   }
 
   Future<void> _confirmReset() async {
@@ -1055,50 +1091,21 @@ class _ProotEnvSettingsPageState extends State<_ProotEnvSettingsPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: _portCtrl,
-                              keyboardType: TextInputType.number,
-                              decoration:
-                                  const InputDecoration(labelText: '监听端口'),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: DropdownButtonFormField<String>(
-                              initialValue: cfg.runMode,
-                              decoration:
-                                  const InputDecoration(labelText: '运行模式'),
-                              items: const [
-                                DropdownMenuItem(
-                                    value: 'dev',
-                                    child: Text('Dev (yarn dev)')),
-                                DropdownMenuItem(
-                                    value: 'prod',
-                                    child: Text('Prod (yarn start)')),
-                              ],
-                              onChanged: (v) {
-                                if (v != null) {
-                                  widget.controller
-                                      .updateConfig(cfg.copyWith(runMode: v));
-                                }
-                              },
-                            ),
-                          ),
-                        ],
+                      TextField(
+                        controller: _portCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(labelText: '监听端口'),
                       ),
                       const SizedBox(height: 12),
-                      TextField(
-                        controller: _repoCtrl,
-                        decoration:
-                            const InputDecoration(labelText: 'Git 仓库地址'),
-                      ),
-                      const SizedBox(height: 10),
-                      TextField(
-                        controller: _branchCtrl,
-                        decoration: const InputDecoration(labelText: 'Git 分支'),
+                      Text(
+                        '部署固定以生产模式启动：插件从 npm 安装，本身就是编译好的产物，'
+                        '无需在设备上再做构建。安装与更新都按 yumeri.json 的插件清单进行，'
+                        '不再克隆仓库；插件版本在「插件管理」中查看与升级。',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          height: 1.55,
+                          color: Colors.white.withValues(alpha: 0.5),
+                        ),
                       ),
                       const SizedBox(height: 12),
                       Align(
@@ -1181,6 +1188,43 @@ class _ProotEnvSettingsPageState extends State<_ProotEnvSettingsPage> {
                         'NativeLib: ${snap.nativeLibDir.isEmpty ? "N/A" : snap.nativeLibDir}',
                         style: const TextStyle(fontSize: 11.5),
                       ),
+                    ),
+                  ],
+                ),
+              ),
+              const _SectionHeader(title: '修复与重装'),
+              Card(
+                child: Column(
+                  children: [
+                    ListTile(
+                      leading: widget.controller.isReinstalling
+                          ? const SizedBox(
+                              width: 22,
+                              height: 22,
+                              child:
+                                  CircularProgressIndicator(strokeWidth: 2.2),
+                            )
+                          : Icon(Icons.restore_rounded,
+                              color: AppTheme.primarySeed),
+                      title: const Text('重装 Veloce Lab 本体'),
+                      subtitle: const Text(
+                        '按 yumeri.json 重新安装插件，保留 data 目录（数据库、文件与记忆）',
+                      ),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: widget.controller.isReinstalling
+                          ? null
+                          : () => _confirmReinstall(keepData: true),
+                    ),
+                    const Divider(height: 1),
+                    ListTile(
+                      leading: const Icon(Icons.settings_backup_restore_rounded,
+                          color: AppTheme.warningAmber),
+                      title: const Text('重装并清空 data 目录'),
+                      subtitle: const Text('本体与数据一起重建，用于数据损坏时彻底重来'),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: widget.controller.isReinstalling
+                          ? null
+                          : () => _confirmReinstall(keepData: false),
                     ),
                   ],
                 ),

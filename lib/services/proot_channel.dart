@@ -94,7 +94,6 @@ class ProotChannel {
 
   Future<void> startServer({
     required int port,
-    required String mode,
     required bool bindSdcard,
     bool useProotCompat = false,
   }) async {
@@ -103,7 +102,6 @@ class ProotChannel {
     }
     await _method.invokeMethod<bool>('startServer', {
       'port': port,
-      'mode': mode,
       'bindSdcard': bindSdcard,
       'useProotCompat': useProotCompat,
     });
@@ -185,6 +183,55 @@ class ProotChannel {
       exitCode: (res?['exitCode'] as num?)?.toInt() ?? -1,
       output: (res?['output'] as String?) ?? '',
     );
+  }
+
+  /// Reinstalls the Veloce Lab application, keeping the data directory unless
+  /// [keepData] is false. The plugin set comes from yumeri.json.
+  Future<CommandExecResult> reinstallVeloce({
+    required int port,
+    bool bindSdcard = false,
+    bool useProotCompat = false,
+    bool keepData = true,
+  }) async {
+    if (!isSupportedPlatform) {
+      return const CommandExecResult(
+        exitCode: 1,
+        output: '当前非 Android 平台，无法重装 Veloce Lab。',
+      );
+    }
+    final res = await _method.invokeMethod<Map<dynamic, dynamic>>(
+      'reinstallVeloce',
+      {
+        'port': port,
+        'bindSdcard': bindSdcard,
+        'useProotCompat': useProotCompat,
+        'keepData': keepData,
+      },
+    );
+    return CommandExecResult(
+      exitCode: (res?['exitCode'] as num?)?.toInt() ?? -1,
+      output: (res?['output'] as String?) ?? '',
+    );
+  }
+
+  /// Asks the registry for the published versions of [plugins]. An empty list
+  /// means "whatever this deployment declares".
+  Future<List<Map<String, dynamic>>> checkPluginUpdates({
+    List<String> plugins = const [],
+    String? registry,
+  }) async {
+    if (!isSupportedPlatform) return const [];
+    final res = await _method.invokeMethod<List<dynamic>>(
+      'checkPluginUpdates',
+      {
+        'plugins': plugins,
+        if (registry != null && registry.isNotEmpty) 'registry': registry,
+      },
+    );
+    return (res ?? const [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
   }
 
   Future<String> readYumeriConfig() async {
