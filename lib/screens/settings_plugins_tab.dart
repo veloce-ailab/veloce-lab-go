@@ -24,9 +24,6 @@ class SettingsPluginsTab extends StatefulWidget {
 class _SettingsPluginsTabState extends State<SettingsPluginsTab> {
   final _filterCtrl = TextEditingController();
   String _filter = '';
-  String? _selectedName;
-  String? _busyPlugin;
-  String? _status;
 
   @override
   void initState() {
@@ -44,14 +41,15 @@ class _SettingsPluginsTabState extends State<SettingsPluginsTab> {
     super.dispose();
   }
 
-  ManagedPluginItem? _selected(List<ManagedPluginItem> all) {
-    if (all.isEmpty) return null;
-    if (_selectedName != null) {
-      for (final p in all) {
-        if (p.name == _selectedName) return p;
-      }
-    }
-    return all.first;
+  void _openPlugin(ManagedPluginItem plugin) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => SettingsPluginDetailPage(
+          settingsController: widget.settingsController,
+          pluginName: plugin.name,
+        ),
+      ),
+    );
   }
 
   List<ManagedPluginItem> _visible(List<ManagedPluginItem> all) {
@@ -62,71 +60,6 @@ class _SettingsPluginsTabState extends State<SettingsPluginsTab> {
             p.name.toLowerCase().contains(needle) ||
             p.displayTitle.toLowerCase().contains(needle))
         .toList();
-  }
-
-  Future<void> _runAction(ManagedPluginItem plugin, String action) async {
-    if (action == 'disable' && plugin.dependents.isNotEmpty) {
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('禁用该插件？'),
-          content: Text(
-            '禁用后插件会被立即卸载，依赖它的插件也会一并卸载：\n\n'
-            '${plugin.dependents.join('\n')}\n\n'
-            '其中可能包含设置页自身，禁用后需要手动改配置文件才能恢复。',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              style:
-                  FilledButton.styleFrom(backgroundColor: AppTheme.dangerRed),
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('仍然禁用'),
-            ),
-          ],
-        ),
-      );
-      if (confirmed != true) return;
-    }
-    setState(() {
-      _busyPlugin = plugin.name;
-      _status = null;
-    });
-    final error = await widget.settingsController.pluginAction(
-      name: plugin.name,
-      action: action,
-    );
-    if (!mounted) return;
-    setState(() {
-      _busyPlugin = null;
-      _status = error ??
-          switch (action) {
-            'enable' => '${plugin.displayTitle} 已启用',
-            'disable' => '${plugin.displayTitle} 已禁用',
-            'reload' => '${plugin.displayTitle} 已重载',
-            _ => '${plugin.displayTitle} 已保存',
-          };
-    });
-  }
-
-  Future<void> _saveConfig(
-    ManagedPluginItem plugin,
-    Map<String, dynamic> config,
-  ) async {
-    setState(() {
-      _busyPlugin = plugin.name;
-      _status = null;
-    });
-    final error =
-        await widget.settingsController.savePluginConfig(plugin.name, config);
-    if (!mounted) return;
-    setState(() {
-      _busyPlugin = null;
-      _status = error ?? '${plugin.displayTitle} 的配置已保存';
-    });
   }
 
   Future<void> _showInstallSheet() async {
@@ -293,7 +226,6 @@ class _SettingsPluginsTabState extends State<SettingsPluginsTab> {
         final ctrl = widget.settingsController;
         final all = ctrl.plugins;
         final visible = _visible(all);
-        final selected = _selected(visible.isEmpty ? all : visible);
 
         return Scaffold(
           appBar: AppBar(
@@ -318,19 +250,6 @@ class _SettingsPluginsTabState extends State<SettingsPluginsTab> {
               children: [
                 if (ctrl.pluginsError != null)
                   SettingsErrorCard(message: ctrl.pluginsError!),
-                if (_status != null)
-                  Card(
-                    margin: const EdgeInsets.only(bottom: 12),
-                    color: AppTheme.successGreen.withValues(alpha: 0.12),
-                    child: Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: Text(
-                        _status!,
-                        style: const TextStyle(
-                            fontSize: 12.5, color: AppTheme.successGreen),
-                      ),
-                    ),
-                  ),
                 if (ctrl.loadingPlugins && all.isEmpty)
                   const Padding(
                     padding: EdgeInsets.symmetric(vertical: 40),
@@ -356,7 +275,7 @@ class _SettingsPluginsTabState extends State<SettingsPluginsTab> {
                   ),
                   const SizedBox(height: 10),
                   Text(
-                    '共 ${all.length} 个插件 · 已启用 ${all.where((p) => p.enabled).length} 个',
+                    '共 ${all.length} 个插件 · 已启用 ${all.where((p) => p.enabled).length} 个 · 点击进入配置',
                     style: TextStyle(
                       fontSize: 11.5,
                       color: Colors.white.withValues(alpha: 0.5),
@@ -366,25 +285,13 @@ class _SettingsPluginsTabState extends State<SettingsPluginsTab> {
                   for (final plugin in visible)
                     _PluginTile(
                       plugin: plugin,
-                      selected: selected?.name == plugin.name,
-                      busy: _busyPlugin == plugin.name,
-                      onTap: () => setState(() => _selectedName = plugin.name),
+                      onTap: () => _openPlugin(plugin),
                     ),
                   if (visible.isEmpty)
                     const SettingsStateView(
                       icon: Icons.search_off_rounded,
                       title: '没有匹配的插件',
                     ),
-                  if (selected != null) ...[
-                    const SizedBox(height: 8),
-                    _PluginDetail(
-                      key: ValueKey(selected.name),
-                      plugin: selected,
-                      busy: _busyPlugin == selected.name,
-                      onAction: (action) => _runAction(selected, action),
-                      onSave: (config) => _saveConfig(selected, config),
-                    ),
-                  ],
                 ],
               ],
             ),
@@ -397,16 +304,9 @@ class _SettingsPluginsTabState extends State<SettingsPluginsTab> {
 
 class _PluginTile extends StatelessWidget {
   final ManagedPluginItem plugin;
-  final bool selected;
-  final bool busy;
   final VoidCallback onTap;
 
-  const _PluginTile({
-    required this.plugin,
-    required this.selected,
-    required this.busy,
-    required this.onTap,
-  });
+  const _PluginTile({required this.plugin, required this.onTap});
 
   Color get _statusColor {
     if (plugin.status == 'enabled') return AppTheme.successGreen;
@@ -427,27 +327,14 @@ class _PluginTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final hasConfig =
+        plugin.schema != null && plugin.schema!.properties.isNotEmpty;
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
-      color: selected ? AppTheme.pillSurface : null,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(18),
-        side: BorderSide(
-          color: selected
-              ? AppTheme.primarySeed.withValues(alpha: 0.6)
-              : Colors.white.withValues(alpha: 0.07),
-        ),
-      ),
       child: ListTile(
         dense: true,
         onTap: onTap,
-        leading: busy
-            ? const SizedBox(
-                width: 20,
-                height: 20,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
-            : Icon(Icons.extension_rounded, color: _statusColor, size: 20),
+        leading: Icon(Icons.extension_rounded, color: _statusColor, size: 20),
         title: Text(
           plugin.displayTitle,
           maxLines: 1,
@@ -460,50 +347,91 @@ class _PluginTile extends StatelessWidget {
           overflow: TextOverflow.ellipsis,
           style: const TextStyle(fontFamily: 'monospace', fontSize: 10.5),
         ),
-        trailing: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-          decoration: BoxDecoration(
-            color: _statusColor.withValues(alpha: 0.16),
-            borderRadius: BorderRadius.circular(7),
-          ),
-          child: Text(
-            _statusLabel,
-            style: TextStyle(fontSize: 11, color: _statusColor),
-          ),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (hasConfig)
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: Icon(Icons.tune_rounded,
+                    size: 15, color: Colors.white.withValues(alpha: 0.35)),
+              ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: _statusColor.withValues(alpha: 0.16),
+                borderRadius: BorderRadius.circular(7),
+              ),
+              child: Text(
+                _statusLabel,
+                style: TextStyle(fontSize: 11, color: _statusColor),
+              ),
+            ),
+            const SizedBox(width: 2),
+            const Icon(Icons.chevron_right_rounded, color: Colors.white38),
+          ],
         ),
       ),
     );
   }
 }
 
-class _PluginDetail extends StatefulWidget {
-  final ManagedPluginItem plugin;
-  final bool busy;
-  final Future<void> Function(String action) onAction;
-  final Future<void> Function(Map<String, dynamic> config) onSave;
+/// One plugin's configuration, opened as its own route so the list stays a
+/// list: on a phone the inline card fought the list for the same scroll and
+/// pushed the enabled/disabled state off screen.
+class SettingsPluginDetailPage extends StatefulWidget {
+  final SettingsController settingsController;
+  final String pluginName;
 
-  const _PluginDetail({
+  const SettingsPluginDetailPage({
     super.key,
-    required this.plugin,
-    required this.busy,
-    required this.onAction,
-    required this.onSave,
+    required this.settingsController,
+    required this.pluginName,
   });
 
   @override
-  State<_PluginDetail> createState() => _PluginDetailState();
+  State<SettingsPluginDetailPage> createState() =>
+      _SettingsPluginDetailPageState();
 }
 
-class _PluginDetailState extends State<_PluginDetail> {
+class _SettingsPluginDetailPageState extends State<SettingsPluginDetailPage> {
   late Map<String, dynamic> _draft;
+  ManagedPluginItem? _plugin;
+  bool _busy = false;
+  String? _status;
+  bool _statusIsError = false;
 
   @override
   void initState() {
     super.initState();
-    // The draft follows the plugin and every completed action, never a
-    // background refetch: an edit in progress must survive one.
-    _draft = _schemaDefaults(widget.plugin.schema)
-      ..addAll(widget.plugin.config);
+    final plugin = _find();
+    _draft = _schemaDefaults(plugin?.schema)
+      ..addAll(plugin?.config ?? const <String, dynamic>{});
+    _plugin = plugin;
+    // The list may have been filtered when this route opened, and a reload can
+    // add fields: re-reading the controller keeps the page pointed at the live
+    // object instead of a stale copy.
+    widget.settingsController.addListener(_onControllerChanged);
+  }
+
+  @override
+  void dispose() {
+    widget.settingsController.removeListener(_onControllerChanged);
+    super.dispose();
+  }
+
+  ManagedPluginItem? _find() {
+    for (final p in widget.settingsController.plugins) {
+      if (p.name == widget.pluginName) return p;
+    }
+    return null;
+  }
+
+  void _onControllerChanged() {
+    final plugin = _find();
+    if (plugin == null || !identical(plugin, _plugin)) {
+      if (mounted) setState(() => _plugin = plugin);
+    }
   }
 
   static Map<String, dynamic> _schemaDefaults(PluginSchemaNode? schema) {
@@ -521,12 +449,260 @@ class _PluginDetailState extends State<_PluginDetail> {
     return result;
   }
 
+  Future<void> _runAction(String action) async {
+    final plugin = _plugin;
+    if (plugin == null || _busy) return;
+    if (action == 'disable' && plugin.dependents.isNotEmpty) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('禁用该插件？'),
+          content: Text(
+            '禁用后插件会被立即卸载，依赖它的插件也会一并卸载：\n\n'
+            '${plugin.dependents.join('\n')}\n\n'
+            '其中可能包含设置页自身，禁用后需要手动改配置文件才能恢复。',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              style:
+                  FilledButton.styleFrom(backgroundColor: AppTheme.dangerRed),
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('仍然禁用'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true) return;
+    }
+    setState(() {
+      _busy = true;
+      _status = null;
+    });
+    final error = await widget.settingsController.pluginAction(
+      name: plugin.name,
+      action: action,
+    );
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _statusIsError = error != null;
+      _status = error ??
+          switch (action) {
+            'enable' => '插件已启用',
+            'disable' => '插件已禁用',
+            'reload' => '插件已重载',
+            _ => '插件已保存',
+          };
+    });
+  }
+
+  Future<void> _saveConfig() async {
+    final plugin = _plugin;
+    if (plugin == null || _busy) return;
+    setState(() {
+      _busy = true;
+      _status = null;
+    });
+    final error = await widget.settingsController
+        .savePluginConfig(plugin.name, _draft);
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _statusIsError = error != null;
+      _status = error ?? '配置已保存';
+    });
+    if (error == null) {
+      showSettingsSnack(context, '配置已保存，重载插件后生效');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final plugin = widget.plugin;
-    final schema = plugin.schema;
+    final plugin = _plugin;
+    return ListenableBuilder(
+      listenable: widget.settingsController,
+      builder: (context, _) {
+        if (plugin == null) {
+          return Scaffold(
+            appBar: AppBar(title: const Text('插件配置')),
+            body: const Padding(
+              padding: EdgeInsets.all(16),
+              child: SettingsStateView(
+                icon: Icons.extension_off_rounded,
+                title: '未找到该插件',
+                detail: '它可能已在配置文件中被移除，返回列表刷新后重试。',
+              ),
+            ),
+          );
+        }
+        final schema = plugin.schema;
+        final hasConfig = schema != null && schema.properties.isNotEmpty;
+        return Scaffold(
+          appBar: AppBar(
+            title: Text(
+              plugin.displayTitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            actions: [
+              PopupMenuButton<String>(
+                enabled: !_busy,
+                tooltip: '插件操作',
+                onSelected: _runAction,
+                itemBuilder: (_) => [
+                  if (!plugin.enabled)
+                    const PopupMenuItem(
+                      value: 'enable',
+                      child: Text('启用'),
+                    ),
+                  if (plugin.enabled) ...[
+                    const PopupMenuItem(value: 'reload', child: Text('重载')),
+                    const PopupMenuItem(
+                      value: 'disable',
+                      child: Text(
+                        '禁用',
+                        style: TextStyle(color: AppTheme.dangerRed),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ],
+          ),
+          body: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+            children: [
+              _StatusCard(plugin: plugin, busy: _busy),
+              if (_status != null) ...[
+                const SizedBox(height: 10),
+                Card(
+                  margin: EdgeInsets.zero,
+                  color: (_statusIsError
+                          ? AppTheme.dangerRed
+                          : AppTheme.successGreen)
+                      .withValues(alpha: 0.12),
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Text(
+                      _status!,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: _statusIsError
+                            ? Colors.redAccent
+                            : AppTheme.successGreen,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 14),
+              if (plugin.dependents.isNotEmpty) ...[
+                Card(
+                  margin: const EdgeInsets.only(bottom: 12),
+                  color: AppTheme.warningAmber.withValues(alpha: 0.10),
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Icon(Icons.warning_amber_rounded,
+                            size: 18, color: AppTheme.warningAmber),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            '禁用会同时卸载：${plugin.dependents.join('、')}',
+                            style: const TextStyle(
+                                fontSize: 12, color: AppTheme.warningAmber),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+              if (schema == null)
+                const SettingsStateView(
+                  icon: Icons.description_outlined,
+                  title: '该插件没有导出配置 schema',
+                  detail: '插件没有声明可配置项，这里只提供启用、禁用与重载。',
+                )
+              else if (!hasConfig)
+                const SettingsStateView(
+                  icon: Icons.check_circle_outline_rounded,
+                  title: '该插件没有可配置项',
+                  detail: '插件已按默认配置运行，无需额外设置。',
+                )
+              else ...[
+                const SettingsSectionHeader(title: '配置项'),
+                Card(
+                  margin: EdgeInsets.zero,
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: _SchemaFields(
+                      key: ValueKey('fields-${plugin.name}'),
+                      schema: schema,
+                      value: _draft,
+                      onChanged: (next) => setState(() => _draft = next),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: _busy ? null : _saveConfig,
+                    icon: _busy
+                        ? const SizedBox(
+                            width: 15,
+                            height: 15,
+                            child: CircularProgressIndicator(
+                                strokeWidth: 2, color: Colors.white),
+                          )
+                        : const Icon(Icons.save_rounded, size: 18),
+                    label: const Text('保存配置'),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Identity block: either the plugin is running, or it says exactly why not.
+class _StatusCard extends StatelessWidget {
+  final ManagedPluginItem plugin;
+  final bool busy;
+
+  const _StatusCard({required this.plugin, required this.busy});
+
+  @override
+  Widget build(BuildContext context) {
+    final Color color;
+    final String label;
+    final String detail;
+    switch (plugin.status) {
+      case 'enabled':
+        color = AppTheme.successGreen;
+        label = '已启用';
+        detail = '插件已加载并在当前进程中运行。';
+      case 'pending':
+        color = AppTheme.warningAmber;
+        label = '未加载';
+        detail = '配置中已启用，但没有加载起来，通常是因为依赖没有满足。';
+      default:
+        color = Colors.white38;
+        label = '已禁用';
+        detail = '插件已从当前进程卸载，启用后重新加载。';
+    }
     return Card(
-      key: ValueKey('detail-${plugin.name}'),
+      margin: EdgeInsets.zero,
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -534,119 +710,61 @@ class _PluginDetailState extends State<_PluginDetail> {
           children: [
             Row(
               children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        plugin.displayTitle,
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      SelectableText(
-                        plugin.name,
-                        style: TextStyle(
-                          fontFamily: 'monospace',
-                          fontSize: 11,
-                          color: Colors.white.withValues(alpha: 0.55),
-                        ),
-                      ),
-                    ],
+                if (busy)
+                  const Padding(
+                    padding: EdgeInsets.only(right: 10),
+                    child: SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  )
+                else
+                  Container(
+                    width: 9,
+                    height: 9,
+                    margin: const EdgeInsets.only(right: 10),
+                    decoration:
+                        BoxDecoration(color: color, shape: BoxShape.circle),
                   ),
-                ),
-                PopupMenuButton<String>(
-                  enabled: !widget.busy,
-                  tooltip: '插件操作',
-                  onSelected: widget.onAction,
-                  itemBuilder: (_) => [
-                    if (!plugin.enabled)
-                      const PopupMenuItem(
-                        value: 'enable',
-                        child: Text('启用'),
-                      ),
-                    if (plugin.enabled) ...[
-                      const PopupMenuItem(value: 'reload', child: Text('重载')),
-                      const PopupMenuItem(
-                        value: 'disable',
-                        child: Text(
-                          '禁用',
-                          style: TextStyle(color: AppTheme.dangerRed),
-                        ),
-                      ),
-                    ],
-                  ],
+                Expanded(
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: color,
+                    ),
+                  ),
                 ),
               ],
             ),
+            const SizedBox(height: 6),
+            Text(
+              detail,
+              style: TextStyle(
+                fontSize: 12,
+                height: 1.5,
+                color: Colors.white.withValues(alpha: 0.6),
+              ),
+            ),
+            const SizedBox(height: 10),
+            SelectableText(
+              plugin.name,
+              style: TextStyle(
+                fontFamily: 'monospace',
+                fontSize: 11,
+                color: Colors.white.withValues(alpha: 0.55),
+              ),
+            ),
             if (plugin.provide.isNotEmpty || plugin.depend.isNotEmpty) ...[
-              const SizedBox(height: 8),
+              const SizedBox(height: 10),
               Wrap(
                 spacing: 6,
                 runSpacing: 6,
                 children: [
                   for (final d in plugin.depend) _Tag(label: '依赖 $d'),
                   for (final p in plugin.provide) _Tag(label: '提供 $p'),
-                ],
-              ),
-            ],
-            if (plugin.dependents.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Text(
-                '会随它一起卸载: ${plugin.dependents.join(', ')}',
-                style: const TextStyle(
-                  fontSize: 11.5,
-                  color: AppTheme.warningAmber,
-                ),
-              ),
-            ],
-            const SizedBox(height: 14),
-            if (schema == null)
-              Text(
-                '该插件没有导出配置 schema。',
-                style: TextStyle(
-                  fontSize: 12.5,
-                  color: Colors.white.withValues(alpha: 0.6),
-                ),
-              )
-            else if (schema.properties.isEmpty)
-              Text(
-                '该插件没有可配置项。',
-                style: TextStyle(
-                  fontSize: 12.5,
-                  color: Colors.white.withValues(alpha: 0.6),
-                ),
-              )
-            else ...[
-              const Divider(height: 1),
-              const SizedBox(height: 12),
-              _SchemaFields(
-                key: ValueKey('fields-${plugin.name}'),
-                schema: schema,
-                value: _draft,
-                onChanged: (next) => setState(() => _draft = next),
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  if (widget.busy)
-                    const Padding(
-                      padding: EdgeInsets.only(right: 12),
-                      child: SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      ),
-                    ),
-                  const Spacer(),
-                  FilledButton.icon(
-                    onPressed:
-                        widget.busy ? null : () => widget.onSave(_draft),
-                    icon: const Icon(Icons.save_rounded, size: 17),
-                    label: const Text('保存配置'),
-                  ),
                 ],
               ),
             ],

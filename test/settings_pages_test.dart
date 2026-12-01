@@ -64,7 +64,7 @@ void main() {
   });
 
   group('settings pages', () {
-    testWidgets('plugins page renders the list and the editable config form',
+    testWidgets('plugins list opens a configuration page per plugin',
         (tester) async {
       final harness = _Harness()..api.pluginsPayload = pluginsPayload;
 
@@ -73,17 +73,26 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      expect(find.text('Advanced Chat'), findsWidgets);
-      expect(find.text('@velocelab/advanced-chat'), findsWidgets);
-      // The selected plugin's schema renders its fields with their defaults.
+      // The list stays a list: no configuration form is inlined into it.
+      expect(find.text('Advanced Chat'), findsOneWidget);
+      expect(find.text('@velocelab/advanced-chat'), findsOneWidget);
+      expect(find.text('聊天重试次数'), findsNothing);
+
+      // Tapping a plugin opens its own page with the schema-rendered form.
+      await tester.tap(find.text('Advanced Chat'));
+      await tester.pumpAndSettle();
       expect(find.text('聊天重试次数'), findsOneWidget);
       expect(find.text('连接器在线窗口（秒）'), findsOneWidget);
       expect(find.text('保存配置'), findsOneWidget);
+      expect(find.text('已启用'), findsWidgets);
 
-      // A plugin with an empty schema says so instead of showing an empty form.
+      // Back to the list, then into a plugin with nothing to configure.
+      await tester.pageBack();
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Auth Google'));
       await tester.pumpAndSettle();
-      expect(find.text('该插件没有可配置项。'), findsOneWidget);
+      expect(find.text('该插件没有可配置项'), findsOneWidget);
+      expect(find.text('保存配置'), findsNothing);
 
       harness.dispose();
     });
@@ -139,6 +148,9 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
+      await tester.tap(find.text('Advanced Chat'));
+      await tester.pumpAndSettle();
+
       // Edit the numeric field, then save: the payload must carry the typed
       // value together with the untouched ones.
       final retryField = find.widgetWithText(TextFormField, '聊天重试次数');
@@ -159,7 +171,7 @@ void main() {
       final config = payload['config'] as Map<String, dynamic>;
       expect(config['retryAttempts'], 8);
       expect(config['connectorOnlineWindowSeconds'], '60');
-      expect(find.textContaining('的配置已保存'), findsOneWidget);
+      expect(find.text('配置已保存'), findsWidgets);
 
       harness.dispose();
     });
@@ -172,6 +184,9 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
+      // The actions live on the plugin's page, not on the list row.
+      await tester.tap(find.text('Advanced Chat'));
+      await tester.pumpAndSettle();
       await tester.tap(find.byType(PopupMenuButton<String>).first);
       await tester.pumpAndSettle();
       await tester.tap(find.text('禁用'));
