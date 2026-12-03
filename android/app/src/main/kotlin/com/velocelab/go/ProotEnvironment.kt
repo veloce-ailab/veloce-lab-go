@@ -559,7 +559,61 @@ class ProotEnvironment(private val context: Context) {
               echo "[Veloce Go] Downloading ${'$'}{NODE_TAR}..."
               curl -fL --retry 3 -o "/tmp/${'$'}{NODE_TAR}" "${'$'}{NODE_URL}"
               echo "[Veloce Go] Extracting Node.js to /usr/local..."
-              tar -xJf "/tmp/${'$'}{NODE_TAR}" -C /usr/local --strip-components=1
+              if ! (xz -dc "/tmp/${'$'}{NODE_TAR}" | tar -xf - -C /usr/local --strip-components=1 --no-same-owner --no-same-permissions --touch); then
+                echo "[Veloce Go] tar failed under container, falling back to Python tarfile extractor..."
+                python3 - "/tmp/${'$'}{NODE_TAR}" "/usr/local" << 'PYEOF'
+import os, sys, tarfile
+
+archive, dest = sys.argv[1], sys.argv[2]
+with tarfile.open(archive, "r:xz") as tf:
+    for m in tf.getmembers():
+        parts = m.name.lstrip("./").split("/", 1)
+        if len(parts) < 2 or not parts[1] or ".." in parts[1]:
+            continue
+        out = os.path.join(dest, parts[1])
+        if m.isdir():
+            os.makedirs(out, exist_ok=True)
+        elif m.issym():
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            if os.path.lexists(out):
+                os.unlink(out)
+            os.symlink(m.linkname, out)
+        elif m.islnk():
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            target_parts = m.linkname.lstrip("./").split("/", 1)
+            if len(target_parts) >= 2:
+                target = os.path.join(dest, target_parts[1])
+                if os.path.lexists(out):
+                    os.unlink(out)
+                try:
+                    os.link(target, out)
+                except OSError:
+                    os.symlink(os.path.relpath(target, os.path.dirname(out)), out)
+        elif m.isfile():
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            if os.path.lexists(out):
+                os.unlink(out)
+            src = tf.extractfile(m)
+            if src is not None:
+                with src, open(out, "wb") as dst:
+                    while True:
+                        buf = src.read(65536)
+                        if not buf:
+                            break
+                        dst.write(buf)
+                try:
+                    os.chmod(out, (m.mode & 0o777) or 0o644)
+                except OSError:
+                    pass
+for bin_name in ("node", "npm", "npx", "corepack"):
+    p = os.path.join(dest, "bin", bin_name)
+    if os.path.exists(p) and not os.path.islink(p):
+        try:
+            os.chmod(p, 0o755)
+        except OSError:
+            pass
+PYEOF
+              fi
               rm -f "/tmp/${'$'}{NODE_TAR}"
             fi
 
