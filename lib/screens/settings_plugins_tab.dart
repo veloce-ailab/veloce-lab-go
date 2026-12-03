@@ -279,6 +279,54 @@ class _SettingsPluginsTabState extends State<SettingsPluginsTab> {
                     child: Center(child: CircularProgressIndicator()),
                   ),
                 if (all.isNotEmpty) ...[
+                  if (ctrl.configMeta?.layered == true)
+                    Card(
+                      margin: const EdgeInsets.only(bottom: 10),
+                      color: AppTheme.primarySeed.withValues(alpha: 0.10),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 10),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(Icons.layers_outlined,
+                                size: 18, color: AppTheme.primarySeed),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '分层配置已启用 (COW · ${ctrl.configMeta!.layers.length} 层)',
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: AppTheme.primarySeed,
+                                    ),
+                                  ),
+                                  if ((ctrl.configMeta!.overridePath ?? '')
+                                      .isNotEmpty)
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 2),
+                                      child: Text(
+                                        '覆盖文件: ${ctrl.configMeta!.overridePath}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontFamily: 'monospace',
+                                          fontSize: 10.5,
+                                          color: Colors.white
+                                              .withValues(alpha: 0.65),
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   TextField(
                     controller: _filterCtrl,
                     onChanged: (v) => setState(() => _filter = v),
@@ -373,6 +421,24 @@ class _PluginTile extends StatelessWidget {
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (plugin.overridden)
+              Container(
+                margin: const EdgeInsets.only(right: 6),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: AppTheme.accentViolet.withValues(alpha: 0.18),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: const Text(
+                  '已覆盖',
+                  style: TextStyle(
+                    fontSize: 10,
+                    color: AppTheme.accentViolet,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
             if (hasConfig)
               Padding(
                 padding: const EdgeInsets.only(right: 6),
@@ -500,6 +566,29 @@ class _SettingsPluginDetailPageState extends State<SettingsPluginDetailPage> {
         ),
       );
       if (confirmed != true) return;
+    } else if (action == 'reset') {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('恢复默认配置？'),
+          content: const Text(
+            '将删除当前用户在覆盖层（yumeri.json）中对该插件的启用/禁用及配置覆盖，恢复为 base 层默认状态。',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              style:
+                  FilledButton.styleFrom(backgroundColor: AppTheme.dangerRed),
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('恢复默认'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true) return;
     }
     setState(() {
       _busy = true;
@@ -518,6 +607,7 @@ class _SettingsPluginDetailPageState extends State<SettingsPluginDetailPage> {
             'enable' => '插件已启用',
             'disable' => '插件已禁用',
             'reload' => '插件已重载',
+            'reset' => '已恢复默认配置',
             _ => '插件已保存',
           };
     });
@@ -592,6 +682,14 @@ class _SettingsPluginDetailPageState extends State<SettingsPluginDetailPage> {
                       ),
                     ),
                   ],
+                  if (plugin.overridden)
+                    const PopupMenuItem(
+                      value: 'reset',
+                      child: Text(
+                        '恢复默认配置',
+                        style: TextStyle(color: AppTheme.warningAmber),
+                      ),
+                    ),
                 ],
               ),
             ],
@@ -600,6 +698,21 @@ class _SettingsPluginDetailPageState extends State<SettingsPluginDetailPage> {
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
             children: [
               _StatusCard(plugin: plugin, busy: _busy),
+              if (plugin.overridden) ...[
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: _busy ? null : () => _runAction('reset'),
+                    icon: const Icon(Icons.restore_rounded,
+                        size: 18, color: AppTheme.warningAmber),
+                    label: const Text(
+                      '恢复默认配置 (清除 COW 覆盖)',
+                      style: TextStyle(color: AppTheme.warningAmber),
+                    ),
+                  ),
+                ),
+              ],
               if (_status != null) ...[
                 const SizedBox(height: 10),
                 Card(

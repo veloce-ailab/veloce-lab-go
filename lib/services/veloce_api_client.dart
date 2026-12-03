@@ -1068,20 +1068,30 @@ class VeloceApiClient {
 
   // ---- Plugin management ----
 
-  Future<List<ManagedPluginItem>> fetchManagedPlugins() async {
+  Future<({List<ManagedPluginItem> plugins, PluginConfigMeta? configMeta})>
+      fetchManagedPluginsWithMeta() async {
     final resp = await _client.get(
       _uri('/api/settings/plugins'),
       headers: _headers(jsonBody: false),
     );
     final data = _decodeResponse(resp, path: '/api/settings/plugins');
     final raw = data is Map ? data['plugins'] : null;
-    if (raw is List) {
-      return raw
-          .whereType<Map>()
-          .map((e) => ManagedPluginItem.fromJson(Map<String, dynamic>.from(e)))
-          .toList();
-    }
-    return const [];
+    final rawMeta = data is Map ? data['configMeta'] : null;
+    final plugins = raw is List
+        ? raw
+            .whereType<Map>()
+            .map((e) => ManagedPluginItem.fromJson(Map<String, dynamic>.from(e)))
+            .toList()
+        : const <ManagedPluginItem>[];
+    final configMeta = rawMeta is Map
+        ? PluginConfigMeta.fromJson(Map<String, dynamic>.from(rawMeta))
+        : null;
+    return (plugins: plugins, configMeta: configMeta);
+  }
+
+  Future<List<ManagedPluginItem>> fetchManagedPlugins() async {
+    final res = await fetchManagedPluginsWithMeta();
+    return res.plugins;
   }
 
   Future<PluginVersionsItem> fetchPluginVersions(String name) async {

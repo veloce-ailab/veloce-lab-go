@@ -545,6 +545,11 @@ extension VeloceModulesApiExt on VeloceApiClient {
   Future<Map<String, dynamic>> fetchMarketPackages() async =>
       _m(await getJson('/api/market/packages'));
 
+  Future<Map<String, dynamic>> fetchMarketPackageDetail(String name) async =>
+      _m(await getJson(
+        '/api/market/package?name=${Uri.encodeComponent(name)}',
+      ));
+
   Future<void> marketPackageAction(String name, String action) async {
     await postJson('/api/market/package/action', {
       'name': name,

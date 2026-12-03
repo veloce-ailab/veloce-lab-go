@@ -20,6 +20,7 @@ object YumeriManifest {
 
     /** Template bundled with the app, used when no configuration exists yet. */
     const val TEMPLATE_ASSET = "yumeri.template.json"
+    const val BUNDLE_FILENAME = "yumeri.bundle.json"
     const val ONLINE_TEMPLATE_URL =
         "https://raw.githubusercontent.com/veloce-ailab/veloce-lab/main/scripts/yumeri.json"
     const val ONLINE_TEMPLATE_MIRROR_URL =
@@ -46,20 +47,68 @@ object YumeriManifest {
     val UNPUBLISHED = emptySet<String>()
 
     /**
-     * Parse a configuration document and return the packages it declares,
-     * including disabled ones: a disabled plugin is stored under a `~` keyed
-     * entry, but the settings page re-enables it by rewriting that key rather
-     * than by installing anything, so the package has to be present.
+     * Default user-level `yumeri.json` for Yumeri 3.2+ layered configuration:
+     * references `./yumeri.bundle.json` as the base layer and stores user
+     * overrides in `core` and `plugins` (COW model).
      */
-    fun pluginsOf(json: String): List<String> {
-        val root = JSONObject(json)
-        val plugins = root.optJSONObject("plugins") ?: return emptyList()
-        val names = mutableListOf<String>()
-        for (key in plugins.keys()) {
-            val name = key.removePrefix("~").trim()
-            if (name.isNotEmpty() && name !in names) names.add(name)
+    fun defaultUserConfig(port: Int): String {
+        val root = JSONObject()
+        root.put("bundles", JSONArray(listOf("./$BUNDLE_FILENAME")))
+        val core = JSONObject()
+        core.put("host", "0.0.0.0")
+        core.put("port", port)
+        core.put("enableCors", true)
+        root.put("core", core)
+        root.put("plugins", JSONObject())
+        return root.toString(2) + "\n"
+    }
+
+    /**
+     * Parse a configuration document (supporting both Yumeri 3.2+ layered
+     * `bundles` + `{ module, enabled, config }` / `null` removal AND legacy
+     * flat `~name` configs) and return the effective plugin package names.
+     */
+    fun pluginsOf(json: String, baseDir: File? = null): List<String> {
+        val effective = LinkedHashMap<String, String>()
+        val visited = HashSet<String>()
+
+        fun collect(rawJson: String, dir: File?) {
+            val root = try {
+                JSONObject(rawJson)
+            } catch (_: Throwable) {
+                return
+            }
+            val bundles = root.optJSONArray("bundles")
+            if (bundles != null && dir != null) {
+                for (i in 0 until bundles.length()) {
+                    val rel = bundles.optString(i).trim()
+                    if (rel.isEmpty()) continue
+                    val target = File(dir, rel).canonicalFile
+                    if (target.exists() && visited.add(target.path)) {
+                        val content = readFile(target)
+                        if (!content.isNullOrBlank()) {
+                            collect(content, target.parentFile)
+                        }
+                    }
+                }
+            }
+            val plugins = root.optJSONObject("plugins") ?: return
+            for (key in plugins.keys()) {
+                val cleanKey = key.removePrefix("~").trim()
+                if (cleanKey.isEmpty()) continue
+                if (plugins.isNull(key)) {
+                    effective.remove(cleanKey)
+                    continue
+                }
+                val entry = plugins.optJSONObject(key)
+                val moduleName = entry?.optString("module")?.trim().orEmpty()
+                val pkgName = if (moduleName.isNotEmpty()) moduleName else cleanKey
+                effective[cleanKey] = pkgName
+            }
         }
-        return names
+
+        collect(json, baseDir)
+        return effective.values.distinct()
     }
 
     fun portOf(json: String): Int {
@@ -100,7 +149,7 @@ object YumeriManifest {
         root.put("packageManager", "yarn@4.14.1")
 
         val dependencies = JSONObject()
-        dependencies.put("yumeri", "^3.1.4")
+        dependencies.put("yumeri", "^3.2.1")
         for (plugin in plugins) {
             if (plugin in UNPUBLISHED) continue
             // `latest` is what "newest published" means for these 0.x packages,

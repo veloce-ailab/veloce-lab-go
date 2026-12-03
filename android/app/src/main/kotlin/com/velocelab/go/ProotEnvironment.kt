@@ -737,19 +737,24 @@ class ProotEnvironment(private val context: Context) {
     fun prepareDeployment(config: BootstrapConfig): List<String> {
         veloceDirInRootfs.mkdirs()
 
-        // The existing yumeri.json always wins when it is readable: it is the
-        // user's configuration, and reinstalling exists precisely to preserve
-        // it. The template is only the starting point for a deployment that has
-        // none yet.
+        // Yumeri 3.2+ layered configuration:
+        // - `yumeri.bundle.json` is the upstream base layer, refreshed from
+        //   online `scripts/yumeri.json` (or bundled fallback) on install/reinstall.
+        // - `yumeri.json` is the user's COW override layer; if absent, create a
+        //   clean layered config pointing at `./yumeri.bundle.json`. Existing
+        //   user configs (layered or legacy flat) are preserved untouched.
+        val bundleFile = File(veloceDirInRootfs, YumeriManifest.BUNDLE_FILENAME)
+        YumeriManifest.writeFile(bundleFile, readBundledTemplate())
+
         val existing = YumeriManifest.readFile(yumeriConfigFile)
-        val source = existing?.takeIf { YumeriManifest.isValid(it) } ?: readBundledTemplate()
+        val source = existing?.takeIf { YumeriManifest.isValid(it) }
+            ?: YumeriManifest.defaultUserConfig(config.port)
         val normalised = YumeriManifest.withPort(source, config.port)
         YumeriManifest.writeFile(yumeriConfigFile, normalised)
 
-        // Dependencies follow the manifest exactly: reinstalling rebuilds the
-        // whole declared set, and removing a plugin from yumeri.json is what
-        // removes its package. yarn.lock keeps the versions reproducible.
-        val plugins = YumeriManifest.pluginsOf(normalised)
+        // Dependencies follow the effective merged manifest (base bundles +
+        // user overrides, minus any `null` removals).
+        val plugins = YumeriManifest.pluginsOf(normalised, baseDir = veloceDirInRootfs)
         YumeriManifest.writeFile(
             File(veloceDirInRootfs, "package.json"),
             YumeriManifest.packageJson(plugins)
@@ -844,7 +849,7 @@ class ProotEnvironment(private val context: Context) {
     /** The plugin set the running deployment actually has on disk. */
     fun installedPlugins(): List<String> {
         val declared = try {
-            YumeriManifest.pluginsOf(readYumeriConfig())
+            YumeriManifest.pluginsOf(readYumeriConfig(), baseDir = veloceDirInRootfs)
         } catch (_: Throwable) {
             emptyList()
         }

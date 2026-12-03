@@ -38,6 +38,21 @@ class FakeVeloceApiClient implements VeloceApiClient {
   void setCookieHeader(String? value) {}
 
   @override
+  Future<({List<ManagedPluginItem> plugins, PluginConfigMeta? configMeta})>
+      fetchManagedPluginsWithMeta() async {
+    final raw = pluginsPayload;
+    if (raw == null) return (plugins: const <ManagedPluginItem>[], configMeta: null);
+    final map = decodeMap(raw);
+    final rawMeta = map['configMeta'];
+    return (
+      plugins: parsePlugins(raw),
+      configMeta: rawMeta is Map
+          ? PluginConfigMeta.fromJson(Map<String, dynamic>.from(rawMeta))
+          : null,
+    );
+  }
+
+  @override
   Future<List<ManagedPluginItem>> fetchManagedPlugins() async {
     final raw = pluginsPayload;
     if (raw == null) return const [];

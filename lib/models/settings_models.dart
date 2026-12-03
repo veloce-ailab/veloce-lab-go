@@ -243,12 +243,58 @@ class PluginSchemaNode {
   }
 }
 
+class PluginConfigLayer {
+  final String kind;
+  final String source;
+
+  const PluginConfigLayer({this.kind = '', this.source = ''});
+
+  factory PluginConfigLayer.fromJson(Map<String, dynamic> json) {
+    return PluginConfigLayer(
+      kind: (json['kind'] ?? '').toString(),
+      source: (json['source'] ?? '').toString(),
+    );
+  }
+}
+
+class PluginConfigMeta {
+  final bool layered;
+  final String? configPath;
+  final String? overridePath;
+  final List<PluginConfigLayer> layers;
+
+  const PluginConfigMeta({
+    this.layered = false,
+    this.configPath,
+    this.overridePath,
+    this.layers = const [],
+  });
+
+  factory PluginConfigMeta.fromJson(Map<String, dynamic> json) {
+    final rawLayers = json['layers'];
+    return PluginConfigMeta(
+      layered: json['layered'] == true,
+      configPath: json['configPath']?.toString(),
+      overridePath: json['overridePath']?.toString(),
+      layers: rawLayers is List
+          ? rawLayers
+              .whereType<Map>()
+              .map((e) =>
+                  PluginConfigLayer.fromJson(Map<String, dynamic>.from(e)))
+              .toList()
+          : const [],
+    );
+  }
+}
+
 class ManagedPluginItem {
   final String name;
   final String module;
   final String title;
   final bool enabled;
   final String status; // enabled | disabled | pending
+  final bool inBase;
+  final bool overridden;
   final List<String> depend;
   final List<String> provide;
   final List<String> dependents;
@@ -261,6 +307,8 @@ class ManagedPluginItem {
     this.title = '',
     this.enabled = false,
     this.status = 'disabled',
+    this.inBase = false,
+    this.overridden = false,
     this.depend = const [],
     this.provide = const [],
     this.dependents = const [],
@@ -278,6 +326,8 @@ class ManagedPluginItem {
       title: (json['title'] ?? '').toString(),
       enabled: json['enabled'] == true,
       status: (json['status'] ?? 'disabled').toString(),
+      inBase: json['inBase'] == true,
+      overridden: json['overridden'] == true,
       depend: _stringList(json['depend']),
       provide: _stringList(json['provide']),
       dependents: _stringList(json['dependents']),

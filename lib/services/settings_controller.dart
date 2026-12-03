@@ -26,6 +26,7 @@ class SettingsController extends ChangeNotifier {
   String? _messagesError;
 
   List<ManagedPluginItem> _plugins = const [];
+  PluginConfigMeta? _configMeta;
   bool _loadingPlugins = false;
   String? _pluginsError;
 
@@ -50,6 +51,7 @@ class SettingsController extends ChangeNotifier {
   String? get messagesError => _messagesError;
 
   List<ManagedPluginItem> get plugins => _plugins;
+  PluginConfigMeta? get configMeta => _configMeta;
   bool get loadingPlugins => _loadingPlugins;
   String? get pluginsError => _pluginsError;
 
@@ -253,7 +255,9 @@ class SettingsController extends ChangeNotifier {
     _pluginsError = null;
     notifyListeners();
     try {
-      _plugins = await _api.fetchManagedPlugins();
+      final res = await _api.fetchManagedPluginsWithMeta();
+      _plugins = res.plugins;
+      _configMeta = res.configMeta;
     } on VeloceAuthRequiredException {
       _pluginsError = '需要管理员账号才能管理插件';
     } catch (e) {
